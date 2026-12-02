@@ -18,8 +18,8 @@ You are given the path of a **new** requirement, or, in **update mode**, the pat
    - the "How to test" section is verifiable: concrete actions and measurable expected results.
 2. List the existing requirements:
    - merged ones: `git ls-tree --name-only master requirements/`, read with `git show master:<path>`;
-   - in-progress ones: the other `requirements/REQ-*.md` files in the folder, and the `REQ-*` branches (`git branch --list "REQ-*"`).
-3. Check that the ID is not already used, neither on master, nor by a branch, nor by another file.
+   - in-progress ones: the other `requirements/REQ-*.md` files in the folder, and the `REQ-*` branches not merged into master (`git branch --no-merged master --list "REQ-*"`), read with `git show <branch>:<path>`. A branch already merged into master is not in progress: its requirement is the one on master.
+3. Check that the ID is not already used, neither on master, nor by any branch (`git branch --list "REQ-*"`, merged or not), nor by another file.
 4. Compare the new requirement with every existing requirement. Look for:
    - **contradictions**: two incompatible behaviours for the same situation (values, formats, rules, ordering, permissions…);
    - **silent redefinitions**: the new requirement changes an already specified behaviour without saying so;
