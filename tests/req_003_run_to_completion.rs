@@ -12,8 +12,11 @@ use std::time::{Duration, Instant};
 
 const APP: &str = env!("CARGO_BIN_EXE_software-factory");
 
-/// Time the program has to stop by itself or after a signal.
+/// Time the program has to stop after a signal or a rejected command line.
 const STOP_LIMIT: Duration = Duration::from_secs(5);
+
+/// Time the program has to do its work and stop by itself (the `timeout 30` of step 1).
+const RUN_LIMIT: Duration = Duration::from_secs(30);
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -116,7 +119,7 @@ fn req_003_step1_exits_0_with_stdin_pipe_left_open() {
         .expect("cannot start the program");
     // Keep the write end of the pipe open for the whole wait.
     let stdin = child.stdin.take();
-    let status = wait_or_fail(&mut child, Duration::from_secs(30), "stdin left open");
+    let status = wait_or_fail(&mut child, RUN_LIMIT, "stdin left open");
     drop(stdin);
     assert_eq!(status.code(), Some(0), "status: {status:?}");
     assert_nothing_left();
@@ -167,7 +170,7 @@ fn req_003_step5_no_process_left_after_normal_run() {
             .stdout(Stdio::null())
             .spawn()
             .expect("cannot start the program");
-        let status = wait_or_fail(&mut child, STOP_LIMIT, "normal run");
+        let status = wait_or_fail(&mut child, RUN_LIMIT, "normal run");
         assert_eq!(status.code(), Some(0));
         assert_nothing_left();
     }
