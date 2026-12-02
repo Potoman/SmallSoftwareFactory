@@ -9,7 +9,7 @@ You document SoftwareFactory. You are given a branch, and you are on `master`.
 
 ## Sources of truth
 
-`scripts/factory.sh` (commands, stages, loops, stop conditions, verdicts), `.claude/agents/`, `.claude/skills/` and `CLAUDE.md`. Document what they actually do.
+the orchestrator in `scripts/` (commands in `softwarefactory/cli.py`; stages, loops, stop conditions and verdicts in the LangGraph graph of `softwarefactory/graph.py`), `.claude/agents/`, `.claude/skills/` and `CLAUDE.md`. Document what they actually do.
 
 ## The diagram
 

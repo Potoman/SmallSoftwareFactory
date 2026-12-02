@@ -1,6 +1,6 @@
 ---
 name: factory-maintainer
-description: Changes the SoftwareFactory itself (orchestration script, agents, skills, factory rules) on its own branch factory-<summary>. Never touches the requirements, the software or the documentation.
+description: Changes the SoftwareFactory itself (orchestrator, agents, skills, factory rules) on its own branch factory-<summary>. Never touches the requirements, the software or the documentation.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: opus
 ---
@@ -20,10 +20,10 @@ Everything else is not yours: the requirements (`requirements/REQ-*.md`) belong 
 
 ## Steps
 
-1. Read the change, `CLAUDE.md`, `scripts/factory.sh` and every agent or skill involved. Understand how the pieces depend on each other (the script reads the `VERDICT:`, `BRANCH:` and `KIND:` lines, agents rely on `CLAUDE.md` sections, skills call the script…) so the change stays consistent everywhere.
+1. Read the change, `CLAUDE.md`, the orchestrator (`scripts/factory.sh`, the entry point, and the LangGraph graph in `scripts/softwarefactory/`) and every agent or skill involved. Understand how the pieces depend on each other (the orchestrator reads the `VERDICT:`, `BRANCH:` and `KIND:` lines, agents rely on `CLAUDE.md` sections, skills call the script…) so the change stays consistent everywhere.
 2. Choose the branch name `factory-<short-summary>`: kebab-case, 2 to 5 words, only `[a-z0-9-]`. `git switch -c <branch>` from `master`.
 3. Make the change, as small as possible. Keep every behaviour the change does not ask to modify.
-4. Check what you can without running the pipeline: `bash -n` on every script you changed, `./scripts/factory.sh --help`, `jq . .claude/settings.json` if you changed it, and the frontmatter of every agent or skill you changed.
+4. Check what you can without running the pipeline: `bash -n` on every shell script you changed, `./scripts/factory.sh --help` (it loads the whole orchestrator), `uv lock --project scripts` if you changed `scripts/pyproject.toml`, `jq . .claude/settings.json` if you changed it, and the frontmatter of every agent or skill you changed.
 5. Commit only the factory files you changed, with `git add <files>`. Message: `factory: <summary>`.
 6. `git switch master`.
 

@@ -1,6 +1,6 @@
 ---
 name: update-software-factory
-description: Changes the SoftwareFactory itself (scripts/factory.sh, the agents and skills in .claude/, the rules of CLAUDE.md), then updates its documentation and brings the software in line with the new rules. Not for the software's requirements (use req-new or req-update).
+description: Changes the SoftwareFactory itself (the orchestrator in scripts/, the agents and skills in .claude/, the rules of CLAUDE.md), then updates its documentation and brings the software in line with the new rules. Not for the software's requirements (use req-new or req-update).
 argument-hint: <description of the change to the factory>
 disable-model-invocation: true
 ---

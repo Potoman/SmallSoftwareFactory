@@ -1,0 +1,11 @@
+[project]
+name = "softwarefactory"
+version = "0.1.0"
+description = "SoftwareFactory orchestrator: a LangGraph graph that drives the Claude Code agents (claude -p)."
+requires-python = ">=3.10"
+dependencies = [
+    "langgraph>=1.2.25",
+]
+
+[tool.uv]
+package = false

@@ -41,12 +41,13 @@ The factory itself (`scripts/`, `.claude/`, the rules of `CLAUDE.md`) is changed
 
 In F4, the requirements are always right and never modified; the code may change as long as every requirement stays satisfied; the tests may change as long as they still cover every requirement, and tests that cover none may be removed. `factory.sh doc` runs F2 and F3 alone.
 
-Orchestration is done by `scripts/factory.sh` (run `./scripts/factory.sh --help`). The agents live in `.claude/agents/`.
+Orchestration is done by a LangGraph graph in `scripts/softwarefactory/` (Python, run by uv), started with `scripts/factory.sh` (run `./scripts/factory.sh --help`). The agents live in `.claude/agents/`; the graph runs each one headless with `claude -p`, on the user's Claude Code login (no API key).
 
 ## Environment
 
 - Everything runs in a Unix environment (Linux, or WSL on a Windows machine). Use POSIX paths and bash.
-- No Windows-specific tooling: no PowerShell, `.bat`/`.cmd` files or Windows paths. Scripts are bash, with a `#!/usr/bin/env bash` shebang.
+- No Windows-specific tooling: no PowerShell, `.bat`/`.cmd` files or Windows paths. Shell scripts are bash, with a `#!/usr/bin/env bash` shebang.
+- The orchestrator is Python (3.10 or newer). Its dependencies are declared in `scripts/pyproject.toml` and pinned in `scripts/uv.lock`; `scripts/factory.sh` runs it with uv, in an environment kept in `.factory/venv`. The host needs git, uv, the `claude` CLI and Docker or Podman.
 - Text files use LF line endings (enforced by `.gitattributes`).
 
 ## Containers
@@ -63,7 +64,7 @@ Agents never install anything on the host: every tool the project needs (compile
   - Extra tools a single command needs are installed inside its one-shot container, in the same `docker run`.
 - **Product images** (`docker build --target test`, the runtime image): only to check what the requirements say about them. Tag them `sf-product-<branch>-$RANDOM` with `--label sf.factory=1`, and remove them with `docker rmi -f` as soon as the check is done, also when it fails.
 - **Official base images** pulled from a registry are a download cache: keep them.
-- **Cleanup.** An agent never removes a toolchain image. Before its final answer, it checks that it leaves no container (`docker ps -a`) and no product image (`docker images --filter label=sf.factory=1`), and says so in its report. After each pipeline, `factory.sh` removes every `sf.factory=1` image except the toolchain image of the `Dockerfile` on `master`.
+- **Cleanup.** An agent never removes a toolchain image. Before its final answer, it checks that it leaves no container (`docker ps -a`) and no product image (`docker images --filter label=sf.factory=1`), and says so in its report. After each pipeline, the orchestrator removes every `sf.factory=1` image except the toolchain image of the `Dockerfile` on `master`.
 
 ## Requirement kinds
 
@@ -102,8 +103,8 @@ A requirement that mixes both is rejected and must be split.
 ## Rules for all agents
 
 - Never modify an existing requirement, except the one being implemented or updated.
-- Never modify `master`: only the script moves it. No push, no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
-- End the final answer with a `VERDICT: <VALUE>` line (values defined by each agent). The script reads this line.
+- Never modify `master`: only the orchestrator moves it. No push, no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
+- End the final answer with a `VERDICT: <VALUE>` line (values defined by each agent). The orchestrator reads this line.
 - Keep it simple. Do exactly what the requirement asks, in the simplest way that works. Do not add behaviour, edge cases, options or abstractions it does not ask for.
 - Do not over-interpret. When a requirement is silent on a point, leave it unspecified rather than inventing a rule. If a point is truly ambiguous and blocks the work, ask (or report it) instead of guessing.
 - Comment as little as possible. Write code that explains itself through its names and structure. Add a comment only when the code cannot make something clear on its own, typically a reason that comes from outside the code (an external constraint, a tool or platform quirk, a requirement that looks surprising).
