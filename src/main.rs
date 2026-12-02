@@ -1,19 +1,20 @@
-//! SoftwareFactory: a program that greets (REQ-004), runs its work to completion, then
+//! SoftwareFactory: a program that greets (REQ-004), counts from 1 to 5 (REQ-005), then
 //! exits (REQ-003).
 //!
 //! Exit codes:
 //! - `0`: the work is done;
-//! - `1`: the greeting cannot be written to standard output, with a message on stderr;
+//! - `1`: the output cannot be written to standard output, with a message on stderr;
 //! - `2`: invalid command line (unknown option or unexpected argument), with a message on stderr;
 //! - `130` / `143`: interrupted by `SIGINT` / `SIGTERM` before the work was done.
 
 mod cli;
+mod count;
 mod greeting;
 mod signals;
 
 use std::process::ExitCode;
 
-/// Exit code when the greeting cannot be written to standard output.
+/// Exit code when the output cannot be written to standard output.
 const EXIT_OUTPUT: u8 = 1;
 
 /// Exit code for a command line the program does not accept.
@@ -29,10 +30,13 @@ fn main() -> ExitCode {
         ExitCode::from(EXIT_OUTPUT)
     } else {
         match cli::parse(std::env::args_os().skip(1)) {
-            Ok(()) => {
-                run();
-                ExitCode::SUCCESS
-            }
+            Ok(()) => match count::print() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: cannot write to standard output: {err}");
+                    ExitCode::from(EXIT_OUTPUT)
+                }
+            },
             Err(err) => {
                 eprintln!("error: {err}");
                 ExitCode::from(EXIT_USAGE)
@@ -44,7 +48,3 @@ fn main() -> ExitCode {
     signals::mark_done();
     code
 }
-
-/// The program's work. Empty until a later requirement defines it: the program stops
-/// right away. It never waits on standard input.
-fn run() {}

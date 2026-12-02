@@ -18,8 +18,8 @@ fn lines(out: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(out).lines().map(str::to_owned).collect()
 }
 
-/// Time the program has to stop by itself.
-const STOP_LIMIT: Duration = Duration::from_secs(5);
+/// Time the program has to do its work and stop by itself.
+const STOP_LIMIT: Duration = Duration::from_secs(30);
 
 /// Waits for `child` at most `STOP_LIMIT`. On timeout, kills it and fails the test.
 fn wait_or_fail(child: &mut Child, what: &str) -> ExitStatus {
