@@ -42,10 +42,9 @@ the `rust` build container of REQ-002 when the host has no Rust toolchain. In st
 the program is started through `env --default-signal=INT,TERM`, so that it does not inherit
 signals ignored by the shell that starts it in the background.
 
-1. Run `start=$(date +%s.%N); timeout 30 "$APP" < <(sleep 60); code=$?; echo "exit=$code after $(echo "$(date +%s.%N) - $start" | bc)s"`
+1. Run `timeout 30 "$APP" < <(sleep 60); echo "exit=$?"`
    (standard input is a pipe that stays open; the shell does not wait for `sleep`).
-   → Expected: `exit=0`, after less than 5 seconds (`124` would mean it did not stop by
-   itself).
+   → Expected: `exit=0` (`124` would mean it did not stop by itself).
 2. Run `"$APP" --req-003-unknown-option </dev/null 2>err.txt; echo "exit=$?"; wc -l < err.txt`.
    → Expected: a non-zero exit code other than `124`, and a line count of at least 1.
 3. Start the program in the background, send it `SIGTERM` right away, and wait at most

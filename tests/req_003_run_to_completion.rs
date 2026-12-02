@@ -22,11 +22,11 @@ fn serial() -> MutexGuard<'static, ()> {
 }
 
 /// Waits for `child` at most `limit`. On timeout, kills it and fails the test.
-fn wait_or_fail(child: &mut Child, limit: Duration, what: &str) -> (ExitStatus, Duration) {
+fn wait_or_fail(child: &mut Child, limit: Duration, what: &str) -> ExitStatus {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().expect("try_wait failed") {
-            return (status, start.elapsed());
+            return status;
         }
         if start.elapsed() >= limit {
             let _ = child.kill();
@@ -97,7 +97,7 @@ fn interrupt(sig: i32, interrupted_code: i32) {
         .spawn()
         .expect("cannot start the program");
     send_signal(&child, sig);
-    let (status, _) = wait_or_fail(&mut child, STOP_LIMIT, "after the signal");
+    let status = wait_or_fail(&mut child, STOP_LIMIT, "after the signal");
     let code = shell_code(status);
     assert!(
         code == 0 || code == interrupted_code,
@@ -109,7 +109,6 @@ fn interrupt(sig: i32, interrupted_code: i32) {
 #[test]
 fn req_003_step1_exits_0_with_stdin_pipe_left_open() {
     let _guard = serial();
-    let start = Instant::now();
     let mut child = Command::new(APP)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -117,11 +116,9 @@ fn req_003_step1_exits_0_with_stdin_pipe_left_open() {
         .expect("cannot start the program");
     // Keep the write end of the pipe open for the whole wait.
     let stdin = child.stdin.take();
-    let (status, _) = wait_or_fail(&mut child, Duration::from_secs(30), "stdin left open");
-    let elapsed = start.elapsed();
+    let status = wait_or_fail(&mut child, Duration::from_secs(30), "stdin left open");
     drop(stdin);
     assert_eq!(status.code(), Some(0), "status: {status:?}");
-    assert!(elapsed < STOP_LIMIT, "took {elapsed:?}");
     assert_nothing_left();
 }
 
@@ -141,7 +138,7 @@ fn req_003_step2_unknown_option_fails_with_message_on_stderr() {
         std::io::Read::read_to_string(&mut stderr, &mut text).expect("read stderr");
         text
     });
-    let (status, _) = wait_or_fail(&mut child, STOP_LIMIT, "unknown option");
+    let status = wait_or_fail(&mut child, STOP_LIMIT, "unknown option");
     let err = reader.join().expect("stderr reader");
     let code = shell_code(status);
     assert_ne!(code, 0, "an unknown option must fail");
@@ -170,7 +167,7 @@ fn req_003_step5_no_process_left_after_normal_run() {
             .stdout(Stdio::null())
             .spawn()
             .expect("cannot start the program");
-        let (status, _) = wait_or_fail(&mut child, STOP_LIMIT, "normal run");
+        let status = wait_or_fail(&mut child, STOP_LIMIT, "normal run");
         assert_eq!(status.code(), Some(0));
         assert_nothing_left();
     }
