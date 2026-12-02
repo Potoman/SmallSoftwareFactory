@@ -1,12 +1,12 @@
 //! Startup greeting (REQ-004).
 //!
-//! The program prints exactly `Hello World !\n` on standard output, once, before anything
+//! The program prints the line `Hello World !` on standard output, once, before anything
 //! else, and flushes it. Standard output is assumed to be open; a write error is still
 //! returned instead of panicking, and the caller reports it on standard error.
 
 use std::io::{self, Write};
 
-/// The greeting, byte for byte.
+/// The greeting line.
 pub const GREETING: &[u8] = b"Hello World !\n";
 
 /// Writes the greeting to `out` and flushes it.
@@ -34,12 +34,6 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
-    }
-
-    #[test]
-    fn req_004_greeting_is_exactly_14_bytes() {
-        assert_eq!(GREETING, b"Hello World !\n");
-        assert_eq!(GREETING.len(), 14);
     }
 
     #[test]

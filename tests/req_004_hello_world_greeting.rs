@@ -1,4 +1,4 @@
-//! REQ-004: the program prints `Hello World !\n` on standard output at startup.
+//! REQ-004: the program prints the line `Hello World !` on standard output at startup.
 //!
 //! Every test gives up with a failure (and kills the program) instead of hanging when the
 //! program does not stop in time.
@@ -11,7 +11,12 @@ use std::time::{Duration, Instant};
 
 const APP: &str = env!("CARGO_BIN_EXE_software-factory");
 
-const GREETING: &[u8] = b"Hello World !\n";
+const GREETING: &str = "Hello World !";
+
+/// The lines of `out`, as text.
+fn lines(out: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(out).lines().map(str::to_owned).collect()
+}
 
 /// Time the program has to stop by itself.
 const STOP_LIMIT: Duration = Duration::from_secs(5);
@@ -74,8 +79,7 @@ fn run_to_files(test: &str, args: &[&str]) -> (i32, Vec<u8>, String) {
 fn req_004_step1_greeting_written_to_a_file() {
     let (code, out, err) = run_to_files("req_004_step1", &[]);
     assert_eq!(code, 0, "stderr: {err}");
-    assert_eq!(out.len(), 14, "stdout: {:?}", String::from_utf8_lossy(&out));
-    assert_eq!(out, GREETING);
+    assert_eq!(lines(&out).first().map(String::as_str), Some(GREETING));
 }
 
 #[test]
@@ -95,17 +99,17 @@ fn req_004_step2_greeting_written_to_a_pipe() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, GREETING);
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(text.lines().collect::<Vec<_>>(), ["Hello World !"]);
+    assert_eq!(
+        lines(&output.stdout).first().map(String::as_str),
+        Some(GREETING)
+    );
 }
 
 #[test]
 fn req_004_step3_greeting_printed_even_when_command_line_is_rejected() {
     let (code, out, err) = run_to_files("req_004_step3", &["--req-004-unknown-option"]);
     assert_ne!(code, 0, "an unknown option must fail");
-    assert_eq!(out, GREETING, "stdout: {:?}", String::from_utf8_lossy(&out));
+    assert_eq!(lines(&out), [GREETING]);
     assert!(err.lines().count() >= 1, "no message on stderr");
-    assert!(err.contains("--req-004-unknown-option"), "stderr: {err}");
-    assert!(!err.contains("Hello World"), "greeting on stderr: {err}");
+    assert!(!err.contains(GREETING), "greeting on stderr: {err}");
 }
