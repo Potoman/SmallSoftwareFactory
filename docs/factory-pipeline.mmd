@@ -3,8 +3,10 @@ flowchart TD
     subgraph REQ["Requirement pipeline"]
         NEW(["/req-new → run"]) --> CHECK["1 · req-checker"]
         UPD(["/req-update → update"]) --> CHECK
+        CHKONLY(["check"]):::entry --> CHECK
+        CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main
         CHECK -->|"other, or no KIND"| S1["Stop: rejected"]:::stop
-        CHECK -->|"OK + KIND"| IMPL["2 · implementer<br/>REQ-* branch"]
+        CHECK -->|"run/update: OK + KIND"| IMPL["2 · implementer<br/>REQ-* branch"]
         IMPL -->|"not DONE, or bad branch"| S2["Stop: not implemented"]:::stop
         IMPL -->|"DONE + BRANCH"| CAND["3 · candidate commit<br/>master + merge --no-ff"]
 
