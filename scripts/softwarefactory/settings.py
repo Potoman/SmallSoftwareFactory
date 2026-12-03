@@ -27,16 +27,19 @@ def product_root() -> Path:
         sys.exit(2)
 
 
-def report_dir(repo: Path) -> Path:
-    return repo / ".factory" / "reports"
-
-
 PRODUCT = product_root()
 SEPARATE_PRODUCT = PRODUCT != ROOT
-# The runtime state of a product belongs to that product, so that two products never mix.
-STATE_DIR = PRODUCT / ".factory"
+# A separate product holds only its requirements and its software: its runtime state stays in the
+# factory repository, in a folder of its own so that two products never mix.
+STATE_DIR = ROOT / ".factory" / "products" / PRODUCT.name if SEPARATE_PRODUCT else ROOT / ".factory"
+
 TESTED_FILE = STATE_DIR / "tested.txt"
 CHECKPOINTS_FILE = STATE_DIR / "checkpoints.sqlite"
 WORKTREE_ROOT = Path(os.environ.get("TMPDIR", "/tmp")) / "softwarefactory-worktrees"
 if SEPARATE_PRODUCT:
     WORKTREE_ROOT /= f"{PRODUCT.name}-{hashlib.sha256(str(PRODUCT).encode()).hexdigest()[:8]}"
+
+
+def report_dir(repo: Path) -> Path:
+    """repo: the factory repository, or the product whose runtime state is STATE_DIR."""
+    return (ROOT / ".factory" if repo == ROOT else STATE_DIR) / "reports"

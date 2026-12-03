@@ -6,7 +6,7 @@ argument-hint: <REQ-xxx> <free-form description of the change>
 
 Change requested by the user: $ARGUMENTS
 
-**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute), or this repository itself when that file or key is missing. Below, `<product>` is that folder: run every git command in it (`git -C <product> …`). When it is another repository, never read the software or the requirements of this one.
+**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute), or this repository itself when that file or key is missing. Below, `<product>` is that folder: run every git command in it (`git -C <product> …`). When it is another repository, never read the software or the requirements of this one, and write nothing in the product but the requirement. `<state>` is the product's runtime folder, in this repository: `.factory/products/<product folder name>` for another repository, `.factory` for this one.
 
 1. **Find the requirement.** The first argument is its ID (`REQ-` + 3 digits); the rest is the change. If there is no ID, or no change, ask the user.
    - It must be merged in the product: `git -C <product> ls-tree --name-only master requirements/ | grep "^requirements/<ID>-"`.
@@ -22,7 +22,7 @@ Change requested by the user: $ARGUMENTS
    - Do not commit: the implementer takes the change to its branch.
 3. **Show the change** to the user as a short summary of what is added, removed or changed (`git -C <product> diff master -- <file>`).
 4. **Start the whole chain** without asking for confirmation. Run, from the root of this repository, as a background Bash command (it can take a long time). The requirement path is relative to the product:
-   `mkdir -p <product>/.factory/reports && ./scripts/factory.sh update requirements/<file>.md > <product>/.factory/reports/factory-<ID>-update.log 2>&1`
+   `mkdir -p <state>/reports && ./scripts/factory.sh update requirements/<file>.md > <state>/reports/factory-<ID>-update.log 2>&1`
    Tell the user right away: the requirement file, that the chain is running, and the log path.
 5. **Report when the command ends** (you are notified when the background command exits). Read the log and the reports it points to, then tell the user:
    - if it ended with `Waiting for human validation` (exit code 3): the branch waits for the user's validation. Tell the user the kind the factory chose, the branch, what it changes (`git -C <product> diff --stat master...<branch>` and the implementer's report) and the test result (the test report the log points to). Ask them to approve it, or to refuse it with a comment saying what to change. Then run, as a background Bash command, `./scripts/factory.sh approve <branch>` or `./scripts/factory.sh reject <branch> "<comment in English>"` (the comment may be given in any language: translate it), with its output appended to the same log, and report again by these rules when it ends;

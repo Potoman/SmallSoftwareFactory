@@ -40,7 +40,9 @@ Commands:
                                           then bring the software in line with the new rules
   doc                                     update the factory documentation only
   init                                    create the product repository configured in
-                                          .factory/config.json (missing or empty folder only)
+                                          .factory/config.json: git init on master and one
+                                          empty commit (missing or empty folder, or a git
+                                          repository without any commit)
 
 The software is built in the product repository: the "product" of .factory/config.json
 ({"product": "<path relative to the factory or absolute>"}), or the factory repository itself.

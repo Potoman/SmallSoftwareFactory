@@ -21,10 +21,9 @@ from .gitops import (
     assert_main_ready, branch_exists, check_branch, git, git_ok, git_out, record_tested, req_id,
     sha_of, worktree,
 )
-from .product import product_rules
 from .settings import (
     BRANCH_PATTERN, CONFORM_BRANCH_PATTERN, FACTORY_BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
-    PRODUCT, ROOT, SEPARATE_PRODUCT, STATE_DIR,
+    PRODUCT, ROOT, SEPARATE_PRODUCT,
 )
 
 
@@ -272,13 +271,12 @@ def conform_prompt(base: str) -> str:
     if not SEPARATE_PRODUCT:
         return (f"Mode: conform. The factory rules changed in {base}..{MAIN_BRANCH}. "
                 "Bring the software in line with them.")
-    # The factory's history is not in the product: the agent gets the change and the new rules as files.
-    change, rules = STATE_DIR / "factory-change.diff", STATE_DIR / "factory-rules.md"
-    change.write_text(git_out("diff", f"{base}..{MAIN_BRANCH}", "--", "CLAUDE.md", ".claude/", cwd=ROOT) + "\n")
-    rules.write_text(product_rules())
-    return (f"Mode: conform. The factory rules changed: see the change in {change}. The CLAUDE.md of this "
-            f"product must now match {rules}, except its own Tech stack section. "
-            "Bring the software in line with the new rules.")
+    # The factory's history is not in the product, and the agent is given the new rules with its
+    # instructions: the prompt carries the change itself.
+    change = git_out("diff", f"{base}..{MAIN_BRANCH}", "--", "CLAUDE.md", ".claude/", cwd=ROOT)
+    return ("Mode: conform. The factory rules changed; the new ones are the factory rules given with your "
+            "instructions. Bring the software in line with them. The change of the factory:\n\n"
+            f"```diff\n{change}\n```")
 
 
 def conform(state: State) -> State:

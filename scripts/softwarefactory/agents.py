@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .console import FactoryError, info
 from .gitops import assert_main_ready, sha_of
+from .product import product_rules
 from .settings import MAIN_BRANCH, PRODUCT, ROOT, report_dir
 
 
@@ -33,11 +34,12 @@ def last_value(label: str, value_pattern: str, text: str) -> str:
 
 
 def agent_definition(agent: str) -> dict:
-    """An agent of .claude/agents in the format of `claude --agents`."""
+    """An agent of .claude/agents in the format of `claude --agents`, followed by the factory rules
+    that apply to the product (which holds no CLAUDE.md)."""
     _, frontmatter, prompt = (ROOT / ".claude" / "agents" / f"{agent}.md").read_text().split("---\n", 2)
     fields = dict(line.split(":", 1) for line in frontmatter.splitlines() if ":" in line)
     fields = {key.strip(): value.strip() for key, value in fields.items()}
-    definition = {"description": fields["description"], "prompt": prompt.strip()}
+    definition = {"description": fields["description"], "prompt": f"{prompt.strip()}\n\n{product_rules()}"}
     if "tools" in fields:
         definition["tools"] = [tool.strip() for tool in fields["tools"].split(",")]
     if "model" in fields:
@@ -53,8 +55,8 @@ def run_agent(agent: str, prompt: str, workdir: Path, report_name: str, permissi
     command = ["claude", "-p", "--agent", agent, "--permission-mode", permission_mode,
                "--disallowedTools", "Bash(git push:*)", "--output-format", "text"]
     if repo != ROOT:
-        # claude only finds the .claude/ of the repository it runs in, and the product must not
-        # commit the factory's agents: they are given on the command line.
+        # claude only finds the .claude/ and CLAUDE.md of the repository it runs in, and the product
+        # holds no factory file: the agents and their rules are given on the command line.
         command += ["--agents", json.dumps({agent: agent_definition(agent)}),
                     "--settings", str(ROOT / ".claude" / "settings.json")]
     output = subprocess.run(

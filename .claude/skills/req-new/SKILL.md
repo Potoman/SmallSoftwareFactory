@@ -8,7 +8,7 @@ Need expressed by the user: $ARGUMENTS
 
 If the need is a change to an already merged requirement (modify, relax, extend or fix it), do not write a new requirement: use the `req-update` skill instead.
 
-**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute), or this repository itself when that file or key is missing. Below, `<product>` is that folder: run every git command in it (`git -C <product> …`). When it is another repository, never read the software or the requirements of this one.
+**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute), or this repository itself when that file or key is missing. Below, `<product>` is that folder: run every git command in it (`git -C <product> …`). When it is another repository, never read the software or the requirements of this one, and write nothing in the product but the requirement. `<state>` is the product's runtime folder, in this repository: `.factory/products/<product folder name>` for another repository, `.factory` for this one.
 
 1. **Find the next free ID** in the product. Take the highest `REQ-NNN` number used among:
    - the files on master: `git -C <product> ls-tree --name-only master requirements/`;
@@ -16,7 +16,7 @@ If the need is a change to an already merged requirement (modify, relax, extend 
    - the branches: `git -C <product> branch --list "REQ-*"`.
 
    The next ID is that number + 1, on 3 digits. If there is none, it is `REQ-001`.
-2. **Write the requirement** in English, following `<product>/requirements/_TEMPLATE.md`. The user may describe the need in any language: translate it, and never copy non-English text into the file. Keep talking to the user in their own language.
+2. **Write the requirement** in English, following the template of this repository, `requirements/_TEMPLATE.md`. The user may describe the need in any language: translate it, and never copy non-English text into the file. Keep talking to the user in their own language.
    - a short title;
    - a precise description that covers edge cases;
    - a "How to test" section made of verifiable steps, each with a measurable expected result.
@@ -24,11 +24,11 @@ If the need is a change to an already merged requirement (modify, relax, extend 
    Do not ask the user whether it is a feature or a technical constraint, and do not write a `kind` field: the factory decides that during the consistency check. Write it the same way in both cases.
 
    If the need is too vague to write verifiable tests, first ask the user the necessary questions.
-3. **Save** the file as `<product>/requirements/<ID>-<short-kebab-title>.md`. Do not commit it: the implementer will commit it on its branch.
+3. **Save** the file as `<product>/requirements/<ID>-<short-kebab-title>.md` (create the `requirements/` folder if it is missing). Do not commit it: the implementer will commit it on its branch.
 4. **Start the whole chain** without asking for confirmation. Do not call the `req-checker` yourself: the `run` command does the consistency check as its first stage and stops there on a conflict.
    - First make sure the main checkout of the product is on `master` with no modified tracked files (`git -C <product> status --porcelain --untracked-files=no` must be empty); otherwise the script refuses to start. If it is not clean, tell the user what is modified and stop.
    - Run, from the root of this repository, as a background Bash command (it can take a long time). The requirement path is relative to the product:
-     `mkdir -p <product>/.factory/reports && ./scripts/factory.sh run requirements/<file>.md > <product>/.factory/reports/factory-<ID>.log 2>&1`
+     `mkdir -p <state>/reports && ./scripts/factory.sh run requirements/<file>.md > <state>/reports/factory-<ID>.log 2>&1`
    - Tell the user right away: the requirement file path, that the chain is running, and the log path.
 5. **Report when the command ends** (you are notified when the background command exits). Read the log and the reports it points to, then tell the user:
    - if it ended with `Waiting for human validation` (exit code 3): the branch waits for the user's validation. Tell the user the kind the factory chose, the branch, what it changes (`git -C <product> diff --stat master...<branch>` and the implementer's report) and the test result (the test report the log points to). Ask them to approve it, or to refuse it with a comment saying what to change. Then run, as a background Bash command, `./scripts/factory.sh approve <branch>` or `./scripts/factory.sh reject <branch> "<comment in English>"` (the comment may be given in any language: translate it), with its output appended to the same log, and report again by these rules when it ends;
