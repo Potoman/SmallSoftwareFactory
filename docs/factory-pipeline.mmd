@@ -44,14 +44,14 @@ flowchart TD
         F2 -->|"DONE or UNCHANGED"| F3["F3 · merge --ff-only"]:::main
         F3 -->|"master moved"| S9["Stop: merge refused"]:::stop
         F3 -->|"doc only: merged"| DM(["Done"]):::main
-        F3 -->|"factory: merged"| F4["F4 · implementer<br/>conform mode, in product<br/>(code, tests, its CLAUDE.md)"]
+        F3 -->|"factory: merged"| F4["F4 · implementer<br/>conform mode, in product"]
         F4 -->|"other, or bad branch"| S10["Stop: not conformed"]:::stop
     end
 
     subgraph SETUP["Separate product setup"]
-        INIT(["init"]):::entry --> MKPROD["create the product repository<br/>configured in .factory/config.json"]
+        INIT(["init"]):::entry --> MKPROD["configured product repository:<br/>git init on master<br/>+ one empty commit"]
         MKPROD -->|"created"| DI(["Done"]):::main
-        MKPROD -->|"none configured, folder<br/>not empty, or git fails"| S11["Error: exit 2"]:::stop
+        MKPROD -->|"none configured, folder neither<br/>empty nor a repo without<br/>commit, or git fails"| S11["Error: exit 2"]:::stop
     end
 
     F4 -->|"DONE + conform-* BRANCH"| CAND
