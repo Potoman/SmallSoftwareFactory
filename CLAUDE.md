@@ -20,12 +20,19 @@ requirements/REQ-xxx-*.md (new, not committed)
     branch-tester      → tests THAT commit against "How to test" + the whole suite
         │ PASS                          │ FAIL → back to the implementer (with the report)
         ▼
- 4. git merge --ff-only <candidate>: master becomes exactly the tested commit
-    (refused if master moved in the meantime → new candidate, new test)
+ 4. human validation   → the pipeline pauses (exit code 3) until `factory.sh approve <branch>`
+        │ approved          or `factory.sh reject <branch> "<comment>"`
+        │                   │ rejected → back to the implementer (with the comment), then 3. again
+        ▼
+ 5. git merge --ff-only <candidate>: master becomes exactly the tested commit
+    (refused if master moved in the meantime → new candidate, new test; the approval holds
+     if the branch did not change)
         │
         ▼
- 5. regression-tester  → retests ALL requirements present on master
+ 6. regression-tester  → retests ALL requirements present on master
 ```
+
+A human validates every tested branch before it is merged, wherever it comes from (`run`, `update`, `test`, `watch`, the conformity branch of F4). The paused pipeline is kept by a LangGraph checkpointer in `.factory/checkpoints.sqlite`, so the command that started it can end and `approve` or `reject` resumes it later. A rejection does not use the `--max-attempts` budget, which counts the automatic fixes after a failed test. `watch` does not wait: it goes on with the other branches.
 
 A merged requirement is changed through the same chain: `/req-update` edits `requirements/<ID>-*.md` in place (uncommitted), then `factory.sh update <file>` checks the new version against the other requirements, has the implementer take it to a branch `<ID>-update-<summary>` and adapt the code, tests, merges and runs the regression.
 
@@ -36,7 +43,8 @@ The factory itself (`scripts/`, `.claude/`, the rules of `CLAUDE.md`) is changed
  F2. factory-doc        → updates the pipeline diagram in docs/ on that branch
  F3. git merge --ff-only: master gets the new factory
  F4. implementer (conform mode) → branch conform-<summary> if the software no longer follows the rules,
-     then tested, merged and regression-tested like any branch (COMPLIANT = nothing to change)
+     then tested, validated by a human, merged and regression-tested like any branch
+     (COMPLIANT = nothing to change)
 ```
 
 In F4, the requirements are always right and never modified; the code may change as long as every requirement stays satisfied; the tests may change as long as they still cover every requirement, and tests that cover none may be removed. `factory.sh doc` runs F2 and F3 alone.
@@ -103,7 +111,7 @@ A requirement that mixes both is rejected and must be split.
 ## Rules for all agents
 
 - Never modify an existing requirement, except the one being implemented or updated.
-- Never modify `master`: only the orchestrator moves it. No push, no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
+- Never modify `master`: only the orchestrator moves it, after a human approved the tested branch (or at F3). No push, no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
 - End the final answer with a `VERDICT: <VALUE>` line (values defined by each agent). The orchestrator reads this line.
 - Keep it simple. Do exactly what the requirement asks, in the simplest way that works. Do not add behaviour, edge cases, options or abstractions it does not ask for.
 - Do not over-interpret. When a requirement is silent on a point, leave it unspecified rather than inventing a rule. If a point is truly ambiguous and blocks the work, ask (or report it) instead of guessing.

@@ -5,25 +5,34 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
+
 from .console import FactoryError, error, ko, ok, step
 from .containers import cleanup_images
 from .gitops import (
     assert_main_ready, assert_nothing_in_progress, branch_exists, git, git_ok, pending_branches, sha_of,
 )
 from .graph import build_graph, recursion_limit
-from .settings import BRANCH_PATTERN, MAIN_BRANCH, REPORT_DIR, ROOT, WORKTREE_ROOT
+from .settings import BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, REPORT_DIR, ROOT, WORKTREE_ROOT
 
 USAGE = """\
-Usage: scripts/factory.sh <command> [target] [options]
+Usage: scripts/factory.sh <command> [target] [comment] [options]
 
 Commands:
   check   <requirements/REQ-xxx-....md>   consistency check and classification only
-  run     <requirements/REQ-xxx-....md>   check -> implement -> test -> merge -> regression
+  run     <requirements/REQ-xxx-....md>   check -> implement -> test -> human validation -> merge
+                                          -> regression
   update  <requirements/REQ-xxx-....md>   same chain for a merged requirement edited in place
                                           (its uncommitted change is the new version)
-  test    <REQ-xxx-kebab-title>           test -> merge -> regression for an existing branch
+  test    <REQ-xxx-kebab-title>           test -> human validation -> merge -> regression
+                                          for an existing branch
+  approve <branch>                        a human approves the tested branch: merge -> regression
+  reject  <branch> "<comment>"            a human rejects it: the implementer fixes it from the
+                                          comment, then test -> human validation again
   regress                                 retest every merged requirement on master
   watch                                   poll for new/updated REQ-* branches and test them
+                                          (a tested branch then waits for approve or reject)
   factory <change-file>                   change the factory itself, update its documentation,
                                           then bring the software in line with the new rules
   doc                                     update the factory documentation only
@@ -35,9 +44,12 @@ Options:
 
 Do not run "run" and "watch" at the same time: both would test the same branch.
 
-Exit codes: 0 done, 1 pipeline stopped, 2 usage or environment error."""
+Exit codes: 0 done, 1 pipeline stopped, 2 usage or environment error,
+            3 waiting for human validation (then run "approve" or "reject")."""
 
 OPTIONS = {"--max-attempts": "max_attempts", "--interval": "interval", "--permission-mode": "permission_mode"}
+DONE, FAILED, WAITING = "done", "failed", "waiting"
+EXIT_WAITING = 3
 
 
 class UsageError(Exception):
@@ -45,7 +57,8 @@ class UsageError(Exception):
 
 
 def parse_args(args: list[str]) -> dict:
-    parsed = {"command": "", "target": "", "max_attempts": "3", "interval": "30", "permission_mode": "auto"}
+    parsed = {"command": "", "target": "", "comment": "", "max_attempts": "3", "interval": "30",
+              "permission_mode": "auto"}
     while args:
         arg = args.pop(0)
         if arg in ("-h", "--help"):
@@ -61,6 +74,8 @@ def parse_args(args: list[str]) -> dict:
             parsed["command"] = arg
         elif not parsed["target"]:
             parsed["target"] = arg
+        elif not parsed["comment"]:
+            parsed["comment"] = arg
         else:
             raise UsageError
     for name, option in (("max_attempts", "--max-attempts"), ("interval", "--interval")):
@@ -84,6 +99,8 @@ def check_environment() -> None:
 def initial_state(opts: dict) -> dict:
     """Validates the command and its target, and returns the state the graph starts from."""
     command, target = opts["command"], opts["target"]
+    if opts["comment"] and command != "reject":
+        raise UsageError
     state = {"command": command, "target": target, "max_attempts": opts["max_attempts"],
              "permission_mode": opts["permission_mode"]}
 
@@ -123,22 +140,74 @@ def initial_state(opts: dict) -> dict:
         doc_branch = f"factory-docs-{datetime.now():%Y%m%d-%H%M%S}"
         git("branch", doc_branch, MAIN_BRANCH)
         state["branch"] = doc_branch
+    elif command in ("approve", "reject"):
+        if not target or (command == "reject" and not opts["comment"].strip()):
+            raise UsageError
+        state["branch"] = target
     elif command not in ("regress", "watch"):
         raise UsageError
     return state
 
 
-def run_graph(app, state: dict) -> bool:
-    final = app.invoke(state, {"recursion_limit": recursion_limit(state["max_attempts"])})
-    return not final.get("failed")
+def thread_config(thread_id: str, max_attempts: int = 1) -> dict:
+    return {"configurable": {"thread_id": thread_id}, "recursion_limit": recursion_limit(max_attempts)}
 
 
-def watch(app, opts: dict) -> None:
+def is_waiting(app, config: dict) -> bool:
+    return any(task.interrupts for task in app.get_state(config).tasks)
+
+
+def threads_by_branch(app, saver) -> dict[str, str]:
+    """The pipelines kept by the checkpointer (running, or waiting for a human), by branch. A thread
+    is deleted as soon as its pipeline ends."""
+    thread_ids = {checkpoint.config["configurable"]["thread_id"] for checkpoint in saver.list(None)}
+    threads = {}
+    for thread_id in sorted(thread_ids):
+        branch = app.get_state(thread_config(thread_id)).values.get("branch")
+        if branch:
+            threads[branch] = thread_id
+    return threads
+
+
+def invoke(app, saver, graph_input, config: dict) -> str:
+    try:
+        app.invoke(graph_input, config)
+    finally:
+        if not is_waiting(app, config):
+            saver.delete_thread(config["configurable"]["thread_id"])
+    if is_waiting(app, config):
+        return WAITING
+    return FAILED if app.get_state(config).values.get("failed") else DONE
+
+
+def start(app, saver, state: dict) -> str:
+    branch = state.get("branch")
+    if branch and branch in threads_by_branch(app, saver):
+        raise FactoryError(f"A pipeline is already in progress or waiting for human validation on {branch}.")
+    config = thread_config(f"{state['command']}-{datetime.now():%Y%m%d-%H%M%S-%f}", state["max_attempts"])
+    return invoke(app, saver, state, config)
+
+
+def decide(app, saver, opts: dict) -> str:
+    """Resumes the pipeline that waits for a human validation of the branch."""
+    branch = opts["target"]
+    thread_id = threads_by_branch(app, saver).get(branch)
+    if not thread_id or not is_waiting(app, thread_config(thread_id)):
+        raise FactoryError(f"No pipeline is waiting for human validation of {branch}.")
+    max_attempts = app.get_state(thread_config(thread_id)).values["max_attempts"]
+    answer = {"decision": opts["command"], "comment": opts["comment"]}
+    return invoke(app, saver, Command(resume=answer), thread_config(thread_id, max_attempts))
+
+
+def watch(app, saver, opts: dict) -> None:
     print(f"Watching REQ-* branches every {opts['interval']}s (Ctrl+C to stop)...", flush=True)
     while True:
+        busy = threads_by_branch(app, saver)
         for branch in pending_branches():
-            run_graph(app, {"command": "test", "target": branch, "branch": branch, "attempt": 1, "stale": 0,
-                            "max_attempts": opts["max_attempts"], "permission_mode": opts["permission_mode"]})
+            if branch in busy:
+                continue
+            start(app, saver, {"command": "test", "target": branch, "branch": branch, "attempt": 1, "stale": 0,
+                               "max_attempts": opts["max_attempts"], "permission_mode": opts["permission_mode"]})
             cleanup_images()
         time.sleep(opts["interval"])
 
@@ -149,10 +218,14 @@ def main(argv: list[str]) -> int:
         opts = parse_args(list(argv))
         check_environment()
         state = initial_state(opts)
-        app = build_graph()
-        if opts["command"] == "watch":
-            watch(app, opts)
-        success = run_graph(app, state)
+        with SqliteSaver.from_conn_string(str(CHECKPOINTS_FILE)) as saver:
+            app = build_graph(saver)
+            if opts["command"] == "watch":
+                watch(app, saver, opts)
+            elif opts["command"] in ("approve", "reject"):
+                result = decide(app, saver, opts)
+            else:
+                result = start(app, saver, state)
     except UsageError:
         print(USAGE, file=sys.stderr)
         return 2
@@ -164,8 +237,11 @@ def main(argv: list[str]) -> int:
 
     step("Cleanup of the factory's container images")
     cleanup_images()
-    if success:
+    if result == DONE:
         ok("Done.")
         return 0
+    if result == WAITING:
+        ok("Waiting for human validation: scripts/factory.sh approve <branch>, or reject <branch> \"<comment>\".")
+        return EXIT_WAITING
     ko("Pipeline stopped.")
     return 1

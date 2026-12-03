@@ -20,8 +20,9 @@ Change to the factory requested by the user: $ARGUMENTS
    If `docker info` fails with a permission error while the user is in the `docker` group (the session started before they were added), wrap the command in `sg docker -c '…'`.
    Tell the user right away that the chain is running, and the log path.
 5. **Report when the command ends.** Read the log and the reports it points to, then tell the user:
+   - if it ended with `Waiting for human validation` (exit code 3): the conformity branch of F4 waits for the user's validation. Report F1 to F3 as below, then tell the user the branch, what it changes in the software (`git diff --stat master...<branch>` and the implementer's report) and the test result (the test report the log points to). Ask them to approve it, or to refuse it with a comment saying what to change. Then run, as a background Bash command, `./scripts/factory.sh approve <branch>` or `./scripts/factory.sh reject <branch> "<comment in English>"` (the comment may be given in any language: translate it), with its output appended to the same log, and report again by these rules when it ends;
    - F1: the files the factory maintainer changed, and the branch;
    - F2: what changed in the diagram (or that it was already up to date);
    - F3: the new `master` commit;
-   - F4: either `COMPLIANT`, or what the conformity branch changed in the software and the result of its test, merge and regression; and any conflict between a requirement and the new rules (the requirement wins);
+   - F4: either `COMPLIANT`, or what the conformity branch changed in the software and the result of its test, human validation, merge and regression; and any conflict between a requirement and the new rules (the requirement wins);
    - if the chain stopped: at which stage, why, the report path, and what is already on `master` (the factory change is merged at F3, before F4 runs).

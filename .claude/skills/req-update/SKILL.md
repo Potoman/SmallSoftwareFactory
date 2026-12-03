@@ -1,6 +1,6 @@
 ---
 name: req-update
-description: Changes an already merged SoftwareFactory requirement by editing its file in requirements/, then runs the whole factory chain on it (consistency check, implementation, tests, merge, regression). Use when the user wants to modify, amend, relax, extend or fix an existing requirement.
+description: Changes an already merged SoftwareFactory requirement by editing its file in requirements/, then runs the whole factory chain on it (consistency check, implementation, tests, human validation, merge, regression). Use when the user wants to modify, amend, relax, extend or fix an existing requirement.
 argument-hint: <REQ-xxx> <free-form description of the change>
 ---
 
@@ -23,6 +23,7 @@ Change requested by the user: $ARGUMENTS
    `./scripts/factory.sh update requirements/<file>.md > .factory/reports/factory-<ID>-update.log 2>&1`
    Tell the user right away: the requirement file, that the chain is running, and the log path.
 5. **Report when the command ends** (you are notified when the background command exits). Read the log and the reports it points to, then tell the user:
+   - if it ended with `Waiting for human validation` (exit code 3): the branch waits for the user's validation. Tell the user the kind the factory chose, the branch, what it changes (`git diff --stat master...<branch>` and the implementer's report) and the test result (the test report the log points to). Ask them to approve it, or to refuse it with a comment saying what to change. Then run, as a background Bash command, `./scripts/factory.sh approve <branch>` or `./scripts/factory.sh reject <branch> "<comment in English>"` (the comment may be given in any language: translate it), with its output appended to the same log, and report again by these rules when it ends;
    - if it ended with `Done.`: the kind the factory chose, the branch merged into `master`, what the implementer changed besides the requirement, and the regression result;
    - if it stopped at the consistency check (`CONFLICT`): the contradictions found and a suggested rewording. The change stays uncommitted in the requirement file, so it can be reworked; until then, it blocks any other factory run. To drop it: `git restore <file>`;
    - if it stopped later: at which stage, why, and the report path. Say where the change is now: still uncommitted on `master` (implementer blocked before committing), on the update branch, or already on `master` (the regression failed after the merge).

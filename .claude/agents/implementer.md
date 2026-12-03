@@ -64,10 +64,10 @@ In your answer, list each change with the rule that requires it, and the require
 
 ## Mode: fix
 
-You are given an existing branch and a failure report from the tester.
+You are given an existing branch and either a failure report from the tester, or the comment of a human reviewer who rejected the branch.
 
 1. `git switch <branch>`
-2. Read the report and fix the code or the tests. Do not change the requirement to make it pass.
+2. Read the report and fix the code or the tests, or make the changes the reviewer asked for. Do not change the requirement to make it pass.
 3. Run the whole suite again, commit (`<ID>: fix - <summary>`), then `git switch master`.
 
 ## Mode: conflict

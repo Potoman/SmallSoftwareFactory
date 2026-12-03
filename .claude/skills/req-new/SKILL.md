@@ -1,6 +1,6 @@
 ---
 name: req-new
-description: Writes a new SoftwareFactory requirement in requirements/ with the next free ID, then runs the whole factory chain on it (consistency check, implementation, tests, merge, regression). Use when the user wants to add, write or describe a new requirement or feature.
+description: Writes a new SoftwareFactory requirement in requirements/ with the next free ID, then runs the whole factory chain on it (consistency check, implementation, tests, human validation, merge, regression). Use when the user wants to add, write or describe a new requirement or feature.
 argument-hint: <free-form description of the feature>
 ---
 
@@ -29,6 +29,7 @@ If the need is a change to an already merged requirement (modify, relax, extend 
      `./scripts/factory.sh run requirements/<file>.md > .factory/reports/factory-<ID>.log 2>&1`
    - Tell the user right away: the requirement file path, that the chain is running, and the log path.
 5. **Report when the command ends** (you are notified when the background command exits). Read the log and the reports it points to, then tell the user:
+   - if it ended with `Waiting for human validation` (exit code 3): the branch waits for the user's validation. Tell the user the kind the factory chose, the branch, what it changes (`git diff --stat master...<branch>` and the implementer's report) and the test result (the test report the log points to). Ask them to approve it, or to refuse it with a comment saying what to change. Then run, as a background Bash command, `./scripts/factory.sh approve <branch>` or `./scripts/factory.sh reject <branch> "<comment in English>"` (the comment may be given in any language: translate it), with its output appended to the same log, and report again by these rules when it ends;
    - if it ended with `Done.`: the kind the factory chose (feature or constraint), the branch merged into `master` and the regression result;
    - if it stopped at the consistency check (`CONFLICT`): the contradictions found, and a suggested rewording of the requirement (or a split into a constraint and a feature, if it mixed both);
-   - if it stopped later: at which stage (implementation, candidate test, merge, regression), why, and the report path.
+   - if it stopped later: at which stage (implementation, candidate test, fix after a rejection, merge, regression), why, and the report path.

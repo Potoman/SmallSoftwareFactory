@@ -3,13 +3,17 @@
 Merges are done by the graph's own nodes only (never by an agent):
   1. build the candidate merge commit (master + merge --no-ff branch) in a temp worktree,
   2. test that exact commit,
-  3. git merge --ff-only <candidate>, so master becomes the tested commit
-     (refused if master moved in between: the candidate is then rebuilt and retested).
+  3. pause until a human approves or rejects the branch (interrupt; the state is kept by the
+     checkpointer until `factory.sh approve|reject <branch>`),
+  4. git merge --ff-only <candidate>, so master becomes the tested commit
+     (refused if master moved in between: the candidate is then rebuilt and retested, and the
+     approval still holds as long as the branch did not change).
 """
 
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
 from .agents import run_agent, run_on_main, save_report
 from .console import FactoryError, info, ko, ok, step
@@ -33,9 +37,11 @@ class State(TypedDict, total=False):
     branch: str            # the branch going through the pipeline
     attempt: int
     stale: int
-    test_verdict: str      # PASS | FAIL | CONFLICT | NONE
+    test_verdict: str      # PASS | FAIL | CONFLICT | NONE | REJECTED
     test_report: str
     candidate: str
+    tested: str            # the branch commit the candidate was built from
+    approved: str          # the branch commit a human approved
     merged: bool
     verdict: str           # last agent verdict that drives a route
     failed: bool
@@ -133,12 +139,36 @@ def branch_test(state: State) -> State:
             verdict, report = result.verdict, result.report
     record_tested(branch, branch_sha, verdict)
 
-    update: State = {"test_verdict": verdict, "test_report": report, "candidate": candidate}
+    update: State = {"test_verdict": verdict, "test_report": report, "candidate": candidate, "tested": branch_sha}
     if verdict != "PASS":
         attempt, max_attempts = state["attempt"], state["max_attempts"]
         ko(f"Candidate {verdict} (attempt {attempt}/{max_attempts}). See {report}")
         update["failed"] = attempt >= max_attempts
     return update
+
+
+def validate(state: State) -> State:
+    """Pauses the graph until a human approves or rejects the tested branch. An approval holds
+    while the branch does not change (a stale candidate rebuilt after master moved)."""
+    branch, candidate, report = state["branch"], state["candidate"], state["test_report"]
+    if state.get("approved") == state["tested"]:
+        ok(f"{branch} was already approved and did not change since: no new validation.")
+        return {"verdict": "APPROVED"}
+    step(f"4. Human validation: {branch}")
+    info(f"   branch: {branch}\n   candidate commit: {candidate}\n   test report: {report}\n"
+         f"   approve: scripts/factory.sh approve {branch}\n"
+         f"   reject:  scripts/factory.sh reject {branch} \"<comment>\"")
+    answer = interrupt({"branch": branch, "candidate": candidate, "test_report": report})
+    if answer["decision"] == "approve":
+        ok(f"{branch} approved by a human.")
+        return {"verdict": "APPROVED", "approved": state["tested"]}
+    review = save_report(
+        f"review-{branch}",
+        f"A human reviewer rejected {branch} (tested as candidate {candidate}).\n\n"
+        f"Comment:\n{answer['comment']}\n\nVERDICT: REJECTED",
+    )
+    ko(f"{branch} rejected by a human. See {review}")
+    return {"verdict": "REJECTED", "test_verdict": "REJECTED", "test_report": review}
 
 
 def fix(state: State) -> State:
@@ -147,6 +177,9 @@ def fix(state: State) -> State:
         step(f"2bis. Conflict resolution: {branch}")
         prompt = (f"Mode: conflict. Branch: {branch}. Merging it into {MAIN_BRANCH} conflicts. "
                   f"Report: {state['test_report']}")
+    elif state["test_verdict"] == "REJECTED":
+        step(f"2bis. Changes asked by the human reviewer: {branch}")
+        prompt = f"Mode: fix. Branch: {branch}. A human reviewer rejected it. Review: {state['test_report']}"
     else:
         step(f"2bis. Fix: {branch}")
         prompt = f"Mode: fix. Branch: {branch}. Tester report: {state['test_report']}"
@@ -154,14 +187,15 @@ def fix(state: State) -> State:
     if result.verdict != "DONE":
         ko(f"Fix not done ({result.verdict}). See {result.report}")
         return {"failed": True}
-    return {"attempt": state["attempt"] + 1}
+    # a rejection by a human does not use the automatic fix budget
+    return {"attempt": state["attempt"] + (state["test_verdict"] != "REJECTED")}
 
 
 def merge(state: State) -> State:
     """Moves master to the tested candidate with --ff-only. Not merged when master moved since the
     candidate was built: the candidate is stale, rebuilt and retested (not a failed attempt)."""
     branch, candidate = state["branch"], state["candidate"]
-    step(f"4. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
+    step(f"5. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
     assert_main_ready()
     merged = git_ok("merge", "--ff-only", candidate)
     git("update-ref", "-d", f"refs/factory/candidates/{branch}")
@@ -177,7 +211,7 @@ def merge(state: State) -> State:
 
 
 def regression(state: State) -> State:
-    step(f"5. Regression on {MAIN_BRANCH}")
+    step(f"6. Regression on {MAIN_BRANCH}")
     with worktree(MAIN_BRANCH, "regression") as wt:
         result = run_agent("regression-tester", f"Merge done. Retest every requirement present on {MAIN_BRANCH}.",
                            wt, "regression", state["permission_mode"])
@@ -271,8 +305,12 @@ def after_check(state: State) -> str:
 
 def after_branch_test(state: State) -> str:
     if state["test_verdict"] == "PASS":
-        return "merge"
+        return "validate"
     return END if state.get("failed") else "fix"
+
+
+def after_validate(state: State) -> str:
+    return "merge" if state["verdict"] == "APPROVED" else "fix"
 
 
 def after_merge(state: State) -> str:
@@ -299,16 +337,17 @@ def after_conform(state: State) -> str:
     return "regression" if state["verdict"] == "COMPLIANT" else "branch_test"
 
 
-def build_graph():
+def build_graph(checkpointer):
     graph = StateGraph(State)
-    for node in (check, implement, branch_test, fix, merge, regression,
+    for node in (check, implement, branch_test, validate, fix, merge, regression,
                  factory_change, factory_doc, drop_doc_branch, ff_merge, conform):
         graph.add_node(node.__name__, node)
 
     graph.add_conditional_edges(START, lambda state: ENTRY[state["command"]], sorted(set(ENTRY.values())))
     graph.add_conditional_edges("check", after_check, ["implement", END])
     graph.add_conditional_edges("implement", unless_failed("branch_test"), ["branch_test", END])
-    graph.add_conditional_edges("branch_test", after_branch_test, ["merge", "fix", END])
+    graph.add_conditional_edges("branch_test", after_branch_test, ["validate", "fix", END])
+    graph.add_conditional_edges("validate", after_validate, ["merge", "fix"])
     graph.add_conditional_edges("fix", unless_failed("branch_test"), ["branch_test", END])
     graph.add_conditional_edges("merge", after_merge, ["regression", "branch_test", END])
     graph.add_edge("regression", END)
@@ -317,10 +356,10 @@ def build_graph():
     graph.add_edge("drop_doc_branch", END)
     graph.add_conditional_edges("ff_merge", after_ff_merge, ["conform", END])
     graph.add_conditional_edges("conform", after_conform, ["regression", "branch_test", END])
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
 def recursion_limit(max_attempts: int) -> int:
-    """Upper bound of the steps one run can take: the factory stages, the fix loop and the
-    stale-candidate loop."""
-    return 10 + 2 * max_attempts + 2 * (MAX_STALE_RETRIES + 1)
+    """Upper bound of the steps one invocation (a start, or a resume after a human decision) can
+    take: the factory stages, the fix loop and the stale-candidate loop."""
+    return 10 + 2 * max_attempts + 3 * (MAX_STALE_RETRIES + 1)
