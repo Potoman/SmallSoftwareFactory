@@ -14,8 +14,7 @@ You are given the path of a **new** requirement, or, in **update mode**, the pat
 1. Read the new requirement. Check that:
    - the frontmatter contains `id` and `title`;
    - the ID has the format `REQ-` + 3 digits, and the file name starts with that ID;
-   - the `## Description` and `## How to test` sections exist and are not empty;
-   - the "How to test" section is verifiable: concrete actions and measurable expected results.
+   - the `## Description` section exists and is not empty.
 2. List the existing requirements:
    - merged ones: `git ls-tree --name-only master requirements/`, read with `git show master:<path>`;
    - in-progress ones: the other `requirements/REQ-*.md` files in the folder, and the `REQ-*` branches not merged into master (`git branch --no-merged master --list "REQ-*"`), read with `git show <branch>:<path>`. A branch already merged into master is not in progress: its requirement is the one on master.

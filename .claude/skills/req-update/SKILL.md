@@ -17,8 +17,8 @@ Change requested by the user: $ARGUMENTS
 2. **Edit the requirement file in place**, `<product>/requirements/<ID>-<title>.md`, in English. The user may describe the change in any language: translate it, and never copy non-English text into the file. Keep talking to the user in their own language.
    - Keep the `id` and the file name. Change the title only if the user asks.
    - Remove the `kind` line from the frontmatter: the factory decides the kind again.
-   - Change only what the request is about, and keep the rest word for word. Update every "How to test" step the change affects, so that each step stays verifiable with a measurable expected result.
-   - If the change is too vague to write verifiable tests, first ask the user the necessary questions.
+   - Change only what the request is about, and keep the rest word for word. Do not say how to test it: the agents decide that from the description.
+   - If the change is too vague to describe precisely, first ask the user the necessary questions.
    - Do not commit: the implementer takes the change to its branch.
 3. **Show the change** to the user as a short summary of what is added, removed or changed (`git -C <product> diff master -- <file>`).
 4. **Start the whole chain** without asking for confirmation. Run, from the root of this repository, as a background Bash command (it can take a long time). The requirement path is relative to the product:

@@ -18,7 +18,7 @@ Write the kind in the requirement's frontmatter, after `title`: `kind: feature` 
 1. Read the requirement and the already merged requirements (`requirements/` on master) to understand the context.
 2. Choose the branch name `<ID>-<short-title>`: the title in kebab-case, 2 to 5 words, only `[a-z0-9-]`. Example: `REQ-007-csv-export`.
 3. `git switch -c <branch>` from `master`.
-4. **Kind `feature`**: implement the requirement. Write automated tests that cover **every step** of the "How to test" section, with the ID in their name.
+4. **Kind `feature`**: implement the requirement. Write automated tests that verify everything its description asks, with the ID in their name. You decide how to test it.
    - If no constraint defines the stack and `CLAUDE.md` does not either, choose it, fill in the "Tech stack" section of `CLAUDE.md` (language and test command) and commit that change. In a product repository of its own, choose it without writing any `CLAUDE.md`.
    - If a tool you need (compiler, package manager, test runner…) is not installed on the host, run it in a container instead: see "Tools and installations" below. End with `VERDICT: BLOCKED` only if no container engine is available either.
 
@@ -40,7 +40,7 @@ You are given the path of an already merged requirement that was edited in place
 3. `git switch -c <branch>` from `master`. The uncommitted change of the requirement comes with you to the branch.
 4. Write the given `kind` in the requirement's frontmatter. Do not change anything else in it. This is the only requirement you change.
 5. Bring the repository in line with the new version:
-   - **feature**: change the code and the tests so that they cover every step of the new "How to test", and remove what the new version no longer asks for;
+   - **feature**: change the code and the tests so that they verify everything the new version asks, and remove what the new version no longer asks for;
    - **constraint**: bring the existing code and configuration into compliance with the new rules. Do not write feature code.
    - Update the "Tech stack" section of `CLAUDE.md` if it quotes the changed rules (not in a product repository of its own, which has no `CLAUDE.md`).
 6. Run the whole test suite, if one exists. It must pass.

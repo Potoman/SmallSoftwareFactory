@@ -18,12 +18,13 @@ If the need is a change to an already merged requirement (modify, relax, extend 
    The next ID is that number + 1, on 3 digits. If there is none, it is `REQ-001`.
 2. **Write the requirement** in English, following the template of this repository, `requirements/_TEMPLATE.md`. The user may describe the need in any language: translate it, and never copy non-English text into the file. Keep talking to the user in their own language.
    - a short title;
-   - a precise description that covers edge cases;
-   - a "How to test" section made of verifiable steps, each with a measurable expected result.
+   - a precise description that covers edge cases.
+
+   Do not say how to test it: the agents decide that from the description.
 
    Do not ask the user whether it is a feature or a technical constraint, and do not write a `kind` field: the factory decides that during the consistency check. Write it the same way in both cases.
 
-   If the need is too vague to write verifiable tests, first ask the user the necessary questions.
+   If the need is too vague to describe precisely, first ask the user the necessary questions.
 3. **Save** the file as `<product>/requirements/<ID>-<short-kebab-title>.md` (create the `requirements/` folder if it is missing). Do not commit it: the implementer will commit it on its branch.
 4. **Start the whole chain** without asking for confirmation. Do not call the `req-checker` yourself: the `run` command does the consistency check as its first stage and stops there on a conflict.
    - First make sure the main checkout of the product is on `master` with no modified tracked files (`git -C <product> status --porcelain --untracked-files=no` must be empty); otherwise the script refuses to start. If it is not clean, tell the user what is modified and stop.

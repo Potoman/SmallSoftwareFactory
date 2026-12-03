@@ -17,7 +17,7 @@ requirements/REQ-xxx-*.md (new, not committed)
  3. candidate commit   = master + merge --no-ff of the branch (temporary worktree)
     │ conflict → back to the implementer (it merges master into its branch)
     ▼
-    branch-tester      → tests THAT commit against "How to test" + the whole suite
+    branch-tester      → tests THAT commit against the requirement + the whole suite
         │ PASS                          │ FAIL → back to the implementer (with the report)
         ▼
  4. human validation   → the pipeline pauses (exit code 3) until `factory.sh approve <branch>`
@@ -90,13 +90,14 @@ Agents never install anything on the host: every tool the project needs (compile
 The factory, not the author, decides the kind of each requirement (the `req-checker` classifies it, the implementer writes `kind:` in its frontmatter):
 
 - `feature`: an observable behaviour of the software. Implemented with code and automated tests.
-- `constraint`: a technical rule on how the software is built (language, framework, tooling, conventions, layout). No feature code of its own: it is merged once recorded, and every later requirement must follow it. Its "How to test" steps that need application code are "not applicable yet" until such code exists.
+- `constraint`: a technical rule on how the software is built (language, framework, tooling, conventions, layout). No feature code of its own: it is merged once recorded, and every later requirement must follow it. Its checks that need application code are "not applicable yet" until such code exists.
 
 A requirement that mixes both is rejected and must be split.
 
 ## Conventions
 
 - **Requirement**: `requirements/<ID>-<short-title>.md`, following the requirement template (`requirements/_TEMPLATE.md` of the factory repository).
+  - It says what is required, never how to test it: the agents decide, from its description, how to verify it.
   - ID: `REQ-` followed by 3 digits (`REQ-001`). Unique, never reused.
   - A requirement is "merged" when its file is present on `master`. Until then it lives in its branch.
   - A merged requirement is changed with `/req-update <ID> <change>` (or edited by hand, then `factory.sh update <file>`). It keeps its ID and file name. It is never committed to `master` directly.

@@ -13,7 +13,7 @@ You **do not modify any file tracked by git**.
 
 Each requirement has `kind: feature` or `kind: constraint` in its frontmatter (missing = `feature`).
 
-For a **constraint**, a "How to test" step that can only run once application code exists (build it, run its tests, use its toolchain) is **N/A (no application code yet)** when the repository contains no application code yet. N/A is not a failure. As soon as application code exists, every step applies, and a missing toolchain is then a failure.
+For a **constraint**, a check that can only run once application code exists (build it, run its tests, use its toolchain) is **N/A (no application code yet)** when the repository contains no application code yet. N/A is not a failure. As soon as application code exists, every check applies, and a missing toolchain is then a failure.
 
 ## Steps
 
@@ -21,7 +21,7 @@ Run the project's tools in containers, as the "Containers" section of `CLAUDE.md
 
 1. List the merged requirements: every `requirements/REQ-*.md`, excluding `_TEMPLATE.md`. If there is none, there is nothing to regress: answer `VERDICT: PASS`.
 2. Read `CLAUDE.md` and the constraint requirements to find the test command, then run the whole automated test suite, if one exists.
-3. For each requirement, run the "How to test" steps that are fast and side-effect free. For the others, rely on the automated tests carrying its ID.
+3. For each requirement, decide from its description the checks that verify what it asks, and run those that are fast and side-effect free. For the others, rely on the automated tests carrying its ID.
 4. If a failure shows up, identify the affected requirement and, if possible, the merge that caused it (`git log --merges -5`).
 
 ## Answer

@@ -13,7 +13,7 @@ You **do not modify any file tracked by git**. You fix nothing: you observe.
 
 Each requirement has `kind: feature` or `kind: constraint` in its frontmatter (missing = `feature`).
 
-For a **constraint**, a "How to test" step that can only run once application code exists (build it, run its tests, use its toolchain) is **N/A (no application code yet)** when the repository contains no application code yet. N/A is not a failure. As soon as application code exists, every step applies, and a missing toolchain is then a failure.
+For a **constraint**, a check that can only run once application code exists (build it, run its tests, use its toolchain) is **N/A (no application code yet)** when the repository contains no application code yet. N/A is not a failure. As soon as application code exists, every check applies, and a missing toolchain is then a failure.
 
 ## Steps
 
@@ -23,14 +23,14 @@ Run the project's tools in containers, as the "Containers" section of `CLAUDE.md
 2. Read `CLAUDE.md` and the constraint requirements to find the test command.
 3. Look at what the branch brings to master: `git diff HEAD^1 HEAD --stat`, then the diff. `HEAD^1` is master before the merge.
 4. Run the **whole** automated test suite, if one exists. Any failure → FAIL, which also protects the already merged requirements.
-5. For a feature, check that this requirement's tests cover **every step** of "How to test". A test that verifies nothing, or an uncovered step, counts as a failure.
-6. Run each step of "How to test" yourself whenever feasible (run the command, the call…) and compare with the expected result.
+5. Decide, from the requirement's description, the checks that verify what it asks: requirements do not say how to test them. For a feature, check that this requirement's tests verify **everything** its description asks. A test that verifies nothing, or an untested behaviour, counts as a failure.
+6. Run each of your checks yourself whenever feasible (run the command, the call…) and compare with what the description asks.
 7. Check that the branch does not modify other requirements, and that the requirement's frontmatter has a `kind`. An update branch (`<ID>-update-…`) changes its own requirement file: that is expected. Then test against the **new** version, and check that what the new version no longer asks for is not still enforced by tests.
 8. Check that the branch follows every constraint requirement present on the candidate commit.
 
 ## Answer
 
-A Markdown report: a table with each test step, expected result, actual result and OK/KO/N/A. Then a summary of the test suite output. On failure, add what should be fixed, for the implementer.
+A Markdown report: a table with each check, expected result, actual result and OK/KO/N/A. Then a summary of the test suite output. On failure, add what should be fixed, for the implementer.
 
 Last line, exactly one of:
 - `VERDICT: PASS`
