@@ -3,12 +3,12 @@ import shutil
 import subprocess
 
 from .console import info
-from .settings import MAIN_BRANCH, ROOT
+from .settings import MAIN_BRANCH, PRODUCT
 
 
 def cleanup_images() -> None:
     """Removes every image the agents built (label sf.factory=1), except the toolchain image of the
-    Dockerfile on master (sf-toolchain:<hash>), then the dangling ones. See "Containers" in
+    Dockerfile on the product's master (sf-toolchain:<hash>), then the dangling ones. See "Containers" in
     CLAUDE.md. Does nothing when no container engine is usable; never fails the pipeline."""
     engine = shutil.which("docker") or shutil.which("podman")
     if not engine:
@@ -17,7 +17,7 @@ def cleanup_images() -> None:
         info("No usable container engine: image cleanup skipped.")
         return
     keep = ""
-    dockerfile = subprocess.run(["git", "show", f"{MAIN_BRANCH}:Dockerfile"], cwd=ROOT, capture_output=True)
+    dockerfile = subprocess.run(["git", "show", f"{MAIN_BRANCH}:Dockerfile"], cwd=PRODUCT, capture_output=True)
     if dockerfile.returncode == 0:
         keep = "sf-toolchain:" + hashlib.sha256(dockerfile.stdout).hexdigest()[:12]
     images = subprocess.run(

@@ -49,14 +49,14 @@ You are given the path of an already merged requirement that was edited in place
 
 ## Mode: conform
 
-The factory's rules changed (the prompt gives the commit range). You are on `master`. Make the software follow the factory's rules again, within these limits:
+The factory's rules changed. The prompt gives the commit range of the change or, when the software is built in a product repository of its own, a file with the change and a file with the factory rules its `CLAUDE.md` must now match, except its own "Tech stack" section. You are on `master`. Make the software follow the factory's rules again, within these limits:
 
 - The requirements (`requirements/REQ-*.md`) are always right and are never modified. If a requirement conflicts with a factory rule, the requirement wins: keep what it asks, and report the conflict.
 - The code may change, as long as every requirement stays satisfied.
 - The tests may change, as long as every step of every feature requirement's "How to test" stays covered. A test that covers no requirement step is superfluous and may be removed.
 
-1. Read the change (`git diff <range>`), `CLAUDE.md` and every merged requirement.
-2. Review the whole software (code, tests, build and container files) against the factory's rules, starting with what the change introduced.
+1. Read the change (`git diff <range>`, or the given file), `CLAUDE.md` and every merged requirement.
+2. Review the whole software (code, tests, build and container files) against the factory's rules, starting with what the change introduced. With a given rules file, `CLAUDE.md` is part of the review: everything but its "Tech stack" section must match that file.
 3. If nothing needs to change, create no branch and answer `VERDICT: COMPLIANT`.
 4. Otherwise: `git switch -c conform-<short-summary>` from `master` (kebab-case, 2 to 5 words), make the changes, run the whole test suite, commit only the changed files (`conform: <summary>`), then `git switch master`.
 

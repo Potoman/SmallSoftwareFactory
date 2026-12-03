@@ -49,13 +49,26 @@ The factory itself (`scripts/`, `.claude/`, the rules of `CLAUDE.md`) is changed
 
 In F4, the requirements are always right and never modified; the code may change as long as every requirement stays satisfied; the tests may change as long as they still cover every requirement, and tests that cover none may be removed. `factory.sh doc` runs F2 and F3 alone.
 
-Orchestration is done by a LangGraph graph in `scripts/softwarefactory/` (Python, run by uv), started with `scripts/factory.sh` (run `./scripts/factory.sh --help`). The agents live in `.claude/agents/`; the graph runs each one headless with `claude -p`, on the user's Claude Code login (no API key).
+Orchestration is done by a LangGraph graph in `scripts/softwarefactory/` (Python, run by uv), started with `scripts/factory.sh` (run `./scripts/factory.sh --help`). The agents live in `.claude/agents/`; the graph runs each one headless with `claude -p`, on the user's Claude Code login (no API key). The orchestrator is Python (3.10 or newer). Its dependencies are declared in `scripts/pyproject.toml` and pinned in `scripts/uv.lock`; `scripts/factory.sh` runs it with uv, in an environment kept in `.factory/venv`. The host needs git, uv, the `claude` CLI and Docker or Podman.
+
+## Product repository
+
+The software is built in the **product repository**. By default it is this repository. A local `.factory/config.json` (ignored by git) may name another one: `{"product": "../SmallSoftwareFactory-test"}`, a path relative to the root of this repository, or absolute. `factory.sh` prints the product repository it works on when it starts.
+
+With a separate product repository:
+
+- Every requirement pipeline (`check`, `run`, `update`, `test`, `approve`, `reject`, `regress`, `watch`) and F4 work on the product: its `requirements/`, its `master`, its `REQ-*` and `conform-*` branches, candidates, merges and regression. Requirement paths given to `factory.sh` are relative to the product. `/req-new` and `/req-update` write in the product's `requirements/` and take the next free ID from the product.
+- The agents work inside the product. The orchestrator gives them their definition from `.claude/agents/` and `.claude/settings.json` of this repository on the command line: no agent definition is committed in the product.
+- Its runtime state (reports, tested-branch log, saved pauses) is in its own `.factory/`, which its `.gitignore` ignores, and its temporary worktrees in a folder of their own. F1 to F3 still change this repository, and their reports stay in its `.factory/`.
+- Its `CLAUDE.md` holds the factory rules that apply to it: the sections "Environment", "Containers", "Requirement kinds", "Conventions" and "Rules for all agents" of this file (listed in `scripts/softwarefactory/product.py`), and its own "Tech stack", which its first requirements fill in. The "Tech stack" of this file does not apply to it. In F4, the implementer brings that `CLAUDE.md` in line with the changed rules, on the conformity branch.
+- The agents working on the product never read the software of this repository (`src/`, `tests/`, `Dockerfile`, Cargo files, `requirements/`): the point is to see whether the product's requirements alone are enough to build it.
+
+`factory.sh init` creates the configured product repository when its folder does not exist or is empty (refused otherwise, and when no separate product is configured): `git init` on `master`, and an initial commit with `requirements/_TEMPLATE.md`, a `.gitignore` (`.factory/`) and the product `CLAUDE.md`.
 
 ## Environment
 
 - Everything runs in a Unix environment (Linux, or WSL on a Windows machine). Use POSIX paths and bash.
 - No Windows-specific tooling: no PowerShell, `.bat`/`.cmd` files or Windows paths. Shell scripts are bash, with a `#!/usr/bin/env bash` shebang.
-- The orchestrator is Python (3.10 or newer). Its dependencies are declared in `scripts/pyproject.toml` and pinned in `scripts/uv.lock`; `scripts/factory.sh` runs it with uv, in an environment kept in `.factory/venv`. The host needs git, uv, the `claude` CLI and Docker or Podman.
 - Text files use LF line endings (enforced by `.gitattributes`).
 
 ## Containers

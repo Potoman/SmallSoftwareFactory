@@ -8,13 +8,16 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from .console import FactoryError, error, ko, ok, step
+from .console import FactoryError, error, info, ko, ok, step
 from .containers import cleanup_images
 from .gitops import (
     assert_main_ready, assert_nothing_in_progress, branch_exists, git, git_ok, pending_branches, sha_of,
 )
 from .graph import build_graph, recursion_limit
-from .settings import BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, REPORT_DIR, ROOT, WORKTREE_ROOT
+from .product import init_product
+from .settings import (
+    BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, PRODUCT, ROOT, SEPARATE_PRODUCT, WORKTREE_ROOT, report_dir,
+)
 
 USAGE = """\
 Usage: scripts/factory.sh <command> [target] [comment] [options]
@@ -36,6 +39,12 @@ Commands:
   factory <change-file>                   change the factory itself, update its documentation,
                                           then bring the software in line with the new rules
   doc                                     update the factory documentation only
+  init                                    create the product repository configured in
+                                          .factory/config.json (missing or empty folder only)
+
+The software is built in the product repository: the "product" of .factory/config.json
+({"product": "<path relative to the factory or absolute>"}), or the factory repository itself.
+Requirement paths are relative to the product repository.
 
 Options:
   --max-attempts N       test attempts per branch, 1 = no automatic fix (default 3)
@@ -90,10 +99,21 @@ def check_environment() -> None:
         raise FactoryError("git is not installed.")
     if not shutil.which("claude"):
         raise FactoryError("claude (Claude Code CLI) is not on the PATH.")
+    if SEPARATE_PRODUCT and not (PRODUCT / ".git").exists():
+        raise FactoryError(f"The product repository {PRODUCT} does not exist. "
+                           "Create it with: scripts/factory.sh init")
     if not branch_exists(MAIN_BRANCH):
         raise FactoryError(f"Branch '{MAIN_BRANCH}' does not exist. Make an initial commit first.")
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    report_dir(PRODUCT).mkdir(parents=True, exist_ok=True)
+    report_dir(ROOT).mkdir(parents=True, exist_ok=True)
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+def assert_factory_ready() -> None:
+    """A factory change needs both the factory and the product on master, with nothing in progress."""
+    for repo in dict.fromkeys((ROOT, PRODUCT)):
+        assert_main_ready(repo=repo)
+        assert_nothing_in_progress(repo)
 
 
 def initial_state(opts: dict) -> dict:
@@ -110,13 +130,14 @@ def initial_state(opts: dict) -> dict:
     elif command == "run":
         if not target:
             raise UsageError
-        if not Path(target).is_file():
-            raise FactoryError(f"File not found: {target}")
+        if not (PRODUCT / target).is_file():
+            raise FactoryError(f"File not found in {PRODUCT}: {target}")
     elif command == "update":
         if not target:
             raise UsageError
         target = target.removeprefix("./")
-        if not (target.startswith("requirements/REQ-") and target.endswith(".md") and Path(target).is_file()):
+        if not (target.startswith("requirements/REQ-") and target.endswith(".md")
+                and (PRODUCT / target).is_file()):
             raise FactoryError("Usage: factory.sh update <requirements/REQ-xxx-....md>")
         if not git_ok("cat-file", "-e", f"{MAIN_BRANCH}:{target}"):
             raise FactoryError(f"{target} is not on {MAIN_BRANCH}: only a merged requirement can be updated.")
@@ -131,14 +152,12 @@ def initial_state(opts: dict) -> dict:
     elif command == "factory":
         if not target or not Path(target).is_file():
             raise FactoryError("Usage: factory.sh factory <change-file>")
-        assert_main_ready()
-        assert_nothing_in_progress()
-        state["base"] = sha_of(MAIN_BRANCH)
+        assert_factory_ready()
+        state["base"] = sha_of(MAIN_BRANCH, ROOT)
     elif command == "doc":
-        assert_main_ready()
-        assert_nothing_in_progress()
+        assert_factory_ready()
         doc_branch = f"factory-docs-{datetime.now():%Y%m%d-%H%M%S}"
-        git("branch", doc_branch, MAIN_BRANCH)
+        git("branch", doc_branch, MAIN_BRANCH, cwd=ROOT)
         state["branch"] = doc_branch
     elif command in ("approve", "reject"):
         if not target or (command == "reject" and not opts["comment"].strip()):
@@ -216,6 +235,13 @@ def main(argv: list[str]) -> int:
     os.chdir(ROOT)
     try:
         opts = parse_args(list(argv))
+        info(f"Product repository: {PRODUCT}" + ("" if SEPARATE_PRODUCT else " (the factory repository itself)"))
+        if opts["command"] == "init":
+            if opts["target"] or opts["comment"]:
+                raise UsageError
+            init_product()
+            ok(f"Product repository created: {PRODUCT}")
+            return 0
         check_environment()
         state = initial_state(opts)
         with SqliteSaver.from_conn_string(str(CHECKPOINTS_FILE)) as saver:

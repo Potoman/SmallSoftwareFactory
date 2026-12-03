@@ -21,9 +21,10 @@ from .gitops import (
     assert_main_ready, branch_exists, check_branch, git, git_ok, git_out, record_tested, req_id,
     sha_of, worktree,
 )
+from .product import product_rules
 from .settings import (
     BRANCH_PATTERN, CONFORM_BRANCH_PATTERN, FACTORY_BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
-    ROOT,
+    PRODUCT, ROOT, SEPARATE_PRODUCT, STATE_DIR,
 )
 
 
@@ -60,7 +61,7 @@ def check(state: State) -> State:
     else:
         step(f"1. Consistency check and classification: {file}")
         prompt = f"New requirement to check: {file}"
-    result = run_agent("req-checker", prompt, ROOT, f"check-{rid}", state["permission_mode"])
+    result = run_agent("req-checker", prompt, PRODUCT, f"check-{rid}", state["permission_mode"])
     if result.verdict != "OK":
         ko(f"Requirement rejected. See {result.report}")
         return {"failed": True}
@@ -227,11 +228,11 @@ def regression(state: State) -> State:
 def factory_change(state: State) -> State:
     step(f"F1. Factory change: {state['target']}")
     result = run_on_main("factory-maintainer", f"Change to make to the SoftwareFactory: {state['target']}",
-                         "factory-change", state["permission_mode"])
+                         "factory-change", state["permission_mode"], repo=ROOT)
     if result.verdict != "DONE":
         ko(f"Factory maintainer did not finish ({result.verdict}). See {result.report}")
         return {"failed": True}
-    if not check_branch(result.branch, FACTORY_BRANCH_PATTERN, "factory"):
+    if not check_branch(result.branch, FACTORY_BRANCH_PATTERN, "factory", ROOT):
         return {"failed": True}
     ok(f"Branch {result.branch} proposed.")
     return {"branch": result.branch}
@@ -240,7 +241,7 @@ def factory_change(state: State) -> State:
 def factory_doc(state: State) -> State:
     step(f"F2. Documentation on {state['branch']}")
     result = run_on_main("factory-doc", f"Branch to document: {state['branch']}", "factory-doc",
-                         state["permission_mode"])
+                         state["permission_mode"], repo=ROOT)
     if result.verdict == "DONE":
         ok("Documentation updated.")
     elif result.verdict == "UNCHANGED":
@@ -252,29 +253,37 @@ def factory_doc(state: State) -> State:
 
 
 def drop_doc_branch(state: State) -> State:
-    git("branch", "-D", state["branch"])
+    git("branch", "-D", state["branch"], cwd=ROOT)
     return {}
 
 
 def ff_merge(state: State) -> State:
     branch = state["branch"]
     step(f"F3. Fast-forward {MAIN_BRANCH} to {branch}")
-    assert_main_ready()
-    if git_ok("merge", "--ff-only", branch):
-        ok(f"{MAIN_BRANCH} is now {git_out('rev-parse', '--short', MAIN_BRANCH)}.")
+    assert_main_ready(repo=ROOT)
+    if git_ok("merge", "--ff-only", branch, cwd=ROOT):
+        ok(f"{MAIN_BRANCH} is now {git_out('rev-parse', '--short', MAIN_BRANCH, cwd=ROOT)}.")
         return {}
     ko(f"{MAIN_BRANCH} cannot be fast-forwarded to {branch}: it moved.")
     return {"failed": True}
 
 
+def conform_prompt(base: str) -> str:
+    if not SEPARATE_PRODUCT:
+        return (f"Mode: conform. The factory rules changed in {base}..{MAIN_BRANCH}. "
+                "Bring the software in line with them.")
+    # The factory's history is not in the product: the agent gets the change and the new rules as files.
+    change, rules = STATE_DIR / "factory-change.diff", STATE_DIR / "factory-rules.md"
+    change.write_text(git_out("diff", f"{base}..{MAIN_BRANCH}", "--", "CLAUDE.md", ".claude/", cwd=ROOT) + "\n")
+    rules.write_text(product_rules())
+    return (f"Mode: conform. The factory rules changed: see the change in {change}. The CLAUDE.md of this "
+            f"product must now match {rules}, except its own Tech stack section. "
+            "Bring the software in line with the new rules.")
+
+
 def conform(state: State) -> State:
     step("F4. Conformity of the software with the new rules")
-    result = run_on_main(
-        "implementer",
-        f"Mode: conform. The factory rules changed in {state['base']}..{MAIN_BRANCH}. "
-        "Bring the software in line with them.",
-        "conform", state["permission_mode"],
-    )
+    result = run_on_main("implementer", conform_prompt(state["base"]), "conform", state["permission_mode"])
     if result.verdict == "COMPLIANT":
         ok("The software already follows the new rules.")
         return {"verdict": result.verdict}
