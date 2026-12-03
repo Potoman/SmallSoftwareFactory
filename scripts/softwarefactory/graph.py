@@ -10,6 +10,7 @@ Merges are done by the graph's own nodes only (never by an agent):
      approval still holds as long as the branch did not change).
 """
 
+from pathlib import Path
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -212,6 +213,11 @@ def merge(state: State) -> State:
 
 def regression(state: State) -> State:
     step(f"6. Regression on {MAIN_BRANCH}")
+    merged = [f for f in git_out("ls-tree", "--name-only", MAIN_BRANCH, "requirements/").splitlines()
+              if Path(f).name.startswith("REQ-")]
+    if not merged:
+        ok(f"No requirement on {MAIN_BRANCH}: nothing to regress.")
+        return {}
     with worktree(MAIN_BRANCH, "regression") as wt:
         result = run_agent("regression-tester", f"Merge done. Retest every requirement present on {MAIN_BRANCH}.",
                            wt, "regression", state["permission_mode"])
