@@ -17,14 +17,18 @@ flowchart TD
         CAND -->|"CONFLICT"| LEFT{"attempts left?<br/>default 3 in all"}:::loop
         TESTER -->|"FAIL or other"| LEFT
         LEFT -->|"no"| S3["Stop: attempts used up"]:::stop
-        LEFT -->|"yes"| FIX["implementer<br/>conflict or fix mode"]:::loop
+        LEFT -->|"yes"| FIX["implementer<br/>conflict or fix mode<br/>(report or review)"]:::loop
         FIX -->|"DONE"| CAND
         FIX -->|"not DONE"| S4["Stop: fix not done"]:::stop
 
-        TESTER -->|"PASS"| FF["4 · merge --ff-only"]:::main
+        TESTER -->|"PASS"| HUMAN{{"4 · human validation<br/>pause, exit 3"}}:::human
+        DECIDE(["approve / reject branch"]):::entry -->|"resume"| HUMAN
+        HUMAN -->|"approve"| FF["5 · merge --ff-only"]:::main
+        HUMAN -->|"reject + comment:<br/>no attempt used"| FIX
+        TESTER -.->|"PASS, already approved,<br/>branch unchanged"| FF
         FF -->|"master moved: stale,<br/>retest, up to 3 times"| CAND
         FF -->|"stale a 4th time"| S5["Stop: master keeps moving"]:::stop
-        FF -->|"merged"| REG["5 · regression-tester"]
+        FF -->|"merged"| REG["6 · regression-tester"]
         REGRESS(["regress"]):::entry --> REG
         REG -->|"PASS"| DONE(["Done"]):::main
         REG -->|"FAIL or other"| S6["Stop: regression,<br/>master not rolled back"]:::stop
@@ -50,4 +54,5 @@ flowchart TD
     classDef stop fill:#fbecec,stroke:#b3261e,color:#8c1d18
     classDef main fill:#e1f1ee,stroke:#0b7663,color:#075e4f
     classDef loop fill:#fcf2e0,stroke:#9a5b00,color:#5c3700
+    classDef human fill:#e8eefb,stroke:#2f55a4,color:#1d3770
     classDef entry stroke-dasharray:6 4
