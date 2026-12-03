@@ -11,7 +11,7 @@ from langgraph.types import Command
 from .console import FactoryError, error, info, ko, ok, step
 from .containers import cleanup_images
 from .gitops import (
-    assert_main_ready, assert_nothing_in_progress, branch_exists, git, git_ok, pending_branches, sha_of,
+    assert_main_ready, assert_no_factory_change_in_progress, branch_exists, git, git_ok, pending_branches, sha_of,
 )
 from .graph import build_graph, recursion_limit
 from .product import init_product
@@ -110,10 +110,10 @@ def check_environment() -> None:
 
 
 def assert_factory_ready() -> None:
-    """A factory change needs both the factory and the product on master, with nothing in progress."""
+    """A factory change needs both main checkouts on a clean master, and no other factory change in progress."""
     for repo in dict.fromkeys((ROOT, PRODUCT)):
         assert_main_ready(repo=repo)
-        assert_nothing_in_progress(repo)
+    assert_no_factory_change_in_progress()
 
 
 def initial_state(opts: dict) -> dict:

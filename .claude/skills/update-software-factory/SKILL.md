@@ -9,7 +9,7 @@ Change to the factory requested by the user: $ARGUMENTS
 
 1. **Check that the factory can be changed now**, in this repository and, when `.factory/config.json` names a separate product repository (`product`, relative to the root of this repository or absolute), in that one too:
    - The main checkout is on `master` with no modified tracked file (`git status --porcelain --untracked-files=no` is empty).
-   - No branch is in progress: `git branch --no-merged master --list "REQ-*" "factory-*" "conform-*"` is empty.
+   - No other factory change is in progress in this repository: `git branch --no-merged master --list "factory-*"` is empty. Branches in progress in the product (`REQ-*`, `conform-*`) do not block a factory change.
    - Otherwise, tell the user what blocks and stop.
 2. **Write the change request** in English to `.factory/factory-change.md`. The user may describe it in any language: translate it, and keep talking to the user in their own language.
    - What to change in the factory, and why. Keep the user's intent, and do not add anything they did not ask for.

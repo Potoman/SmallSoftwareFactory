@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .console import FactoryError, ko
-from .settings import BRANCH_PATTERN, MAIN_BRANCH, PRODUCT, TESTED_FILE, WORKTREE_ROOT
+from .settings import BRANCH_PATTERN, MAIN_BRANCH, PRODUCT, ROOT, TESTED_FILE, WORKTREE_ROOT
 
 
 def git(*args: str, cwd: Path = PRODUCT) -> subprocess.CompletedProcess:
@@ -82,12 +82,12 @@ def unmerged_branches(repo: Path = PRODUCT) -> list[str]:
     return git_out("branch", "--no-merged", MAIN_BRANCH, "--format=%(refname:short)", cwd=repo).splitlines()
 
 
-def assert_nothing_in_progress(repo: Path = PRODUCT) -> None:
-    """A factory change rewrites the rules every other pipeline follows: nothing may be in progress."""
-    open_branches = [b for b in unmerged_branches(repo) if re.match(r"^(REQ-|factory-|conform-)", b)]
+def assert_no_factory_change_in_progress() -> None:
+    """Two factory changes would rewrite the same rules. The product's branches do not block one."""
+    open_branches = [b for b in unmerged_branches(ROOT) if b.startswith("factory-")]
     if open_branches:
         raise FactoryError(
-            f"Branches are still in progress in {repo}. Finish or delete them first:\n" + "\n".join(open_branches)
+            "A factory change is still in progress. Finish or delete it first:\n" + "\n".join(open_branches)
         )
 
 
