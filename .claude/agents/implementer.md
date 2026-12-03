@@ -22,9 +22,10 @@ Write the kind in the requirement's frontmatter, after `title`: `kind: feature` 
    - If no constraint defines the stack and `CLAUDE.md` does not either, choose it, fill in the "Tech stack" section of `CLAUDE.md` (language and test command) and commit that change.
    - If a tool you need (compiler, package manager, test runner…) is not installed on the host, run it in a container instead: see "Tools and installations" below. End with `VERDICT: BLOCKED` only if no container engine is available either.
 
-   **Kind `constraint`**: do not write feature code and do not scaffold a project for it (the first feature requirement does that, following the constraint).
+   **Kind `constraint`**: a constraint is a rule to follow from now on, not work to perform. Do not write feature code and do not scaffold a project for it (the first feature requirement does that, following the constraint).
    - If application code already exists and breaks the constraint, bring it into compliance.
    - Add automated tests for the constraint only if a test suite already exists and the check makes sense as a test.
+   - When nothing exists yet that the constraint applies to, recording it (the requirement file with its `kind`) is the whole job: nothing to develop, install or set up. That is a normal, complete result: do not justify it and do not ask about it.
    - A missing toolchain does not block a constraint.
 5. Run the whole test suite, if one exists. It must pass.
 6. Commit **only** your files and the requirement file, with `git add <files>` and never `git add -A`. Message: `<ID>: <title>`.
@@ -97,7 +98,7 @@ You may install whatever you need, **only inside a container**. You never modify
 
 ## Answer
 
-A summary of what was done (files, tests), then these two last lines:
+A summary of what was done (files, tests). Raise no questions, "decisions for you" or remarks about points that do not block your work: report a point only when it truly blocks it. Then these two last lines:
 ```
 BRANCH: <branch-name>
 VERDICT: DONE
