@@ -16,7 +16,7 @@ the orchestrator in `scripts/` (commands in `softwarefactory/cli.py`; stages, lo
 - Source: `docs/factory-pipeline.mmd`, a Mermaid flowchart. It shows:
   - the pipeline of a requirement (`run` and `update`): its stages, the fix and conflict loops, the stale-candidate loop and the stop exits;
   - the other entry points (`test`, `watch`, `regress`);
-  - the factory change flow (`factory`): change, documentation, merge, conformity.
+  - the factory change flow (`factory`): change, documentation, merge.
 - Short labels. The verdicts that drive the flow go on the arrows.
 - Rendered files: `docs/factory-pipeline.svg` and `docs/factory-pipeline.png` (white background, scale 2), generated from the source, never edited by hand. They replace any older hand-made version.
 - Render them in a one-shot container (see "Containers" in `CLAUDE.md`) with the official mermaid-cli image pinned to an explicit version (`minlag/mermaid-cli:<version>`), `docs/` mounted. The first line of the `.mmd` records it: `%% Rendered with minlag/mermaid-cli:<version>`.

@@ -23,8 +23,8 @@ from .gitops import (
     sha_of, worktree,
 )
 from .settings import (
-    BRANCH_PATTERN, CONFORM_BRANCH_PATTERN, FACTORY_BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
-    PRODUCT, ROOT, SEPARATE_PRODUCT,
+    BRANCH_PATTERN, FACTORY_BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
+    PRODUCT, ROOT,
 )
 
 
@@ -273,33 +273,6 @@ def ff_merge(state: State) -> State:
     return {"failed": True}
 
 
-def conform_prompt(base: str) -> str:
-    if not SEPARATE_PRODUCT:
-        return (f"Mode: conform. The factory rules changed in {base}..{MAIN_BRANCH}. "
-                "Bring the software in line with them.")
-    # The factory's history is not in the product, and the agent is given the new rules with its
-    # instructions: the prompt carries the change itself.
-    change = git_out("diff", f"{base}..{MAIN_BRANCH}", "--", "CLAUDE.md", ".claude/", cwd=ROOT)
-    return ("Mode: conform. The factory rules changed; the new ones are the factory rules given with your "
-            "instructions. Bring the software in line with them. The change of the factory:\n\n"
-            f"```diff\n{change}\n```")
-
-
-def conform(state: State) -> State:
-    step("F4. Conformity of the software with the new rules")
-    result = run_on_main("implementer", conform_prompt(state["base"]), "conform", state["permission_mode"])
-    if result.verdict == "COMPLIANT":
-        ok("The software already follows the new rules.")
-        return {"verdict": result.verdict}
-    if result.verdict != "DONE":
-        ko(f"Conformity not done ({result.verdict}). See {result.report}")
-        return {"failed": True}
-    if not check_branch(result.branch, CONFORM_BRANCH_PATTERN, "conformity"):
-        return {"failed": True}
-    ok(f"Branch {result.branch} proposed.")
-    return {"verdict": result.verdict, "branch": result.branch, "attempt": 1, "stale": 0}
-
-
 # ---------------------------------------------------------------- routes
 
 ENTRY = {
@@ -340,20 +313,10 @@ def after_factory_doc(state: State) -> str:
     return "ff_merge"
 
 
-def after_ff_merge(state: State) -> str:
-    return END if state.get("failed") or state["command"] == "doc" else "conform"
-
-
-def after_conform(state: State) -> str:
-    if state.get("failed"):
-        return END
-    return "regression" if state["verdict"] == "COMPLIANT" else "branch_test"
-
-
 def build_graph(checkpointer):
     graph = StateGraph(State)
     for node in (check, implement, branch_test, validate, fix, merge, regression,
-                 factory_change, factory_doc, drop_doc_branch, ff_merge, conform):
+                 factory_change, factory_doc, drop_doc_branch, ff_merge):
         graph.add_node(node.__name__, node)
 
     graph.add_conditional_edges(START, lambda state: ENTRY[state["command"]], sorted(set(ENTRY.values())))
@@ -367,8 +330,7 @@ def build_graph(checkpointer):
     graph.add_conditional_edges("factory_change", unless_failed("factory_doc"), ["factory_doc", END])
     graph.add_conditional_edges("factory_doc", after_factory_doc, ["ff_merge", "drop_doc_branch", END])
     graph.add_edge("drop_doc_branch", END)
-    graph.add_conditional_edges("ff_merge", after_ff_merge, ["conform", END])
-    graph.add_conditional_edges("conform", after_conform, ["regression", "branch_test", END])
+    graph.add_edge("ff_merge", END)
     return graph.compile(checkpointer=checkpointer)
 
 

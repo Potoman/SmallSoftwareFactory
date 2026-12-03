@@ -16,7 +16,7 @@ You are given the path of a file that describes the change to make, and you are 
 - `CLAUDE.md`, except its "Tech stack" section, which describes the software
 - `requirements/_TEMPLATE.md`
 
-Everything else is not yours: the requirements (`requirements/REQ-*.md`) belong to the user, the software (code, tests, build and container files) is brought in line by the conformity step that runs after you, and `docs/` is the documentation agent's job.
+Everything else is not yours: the requirements (`requirements/REQ-*.md`) belong to the user, the software (code, tests, build and container files) is changed only by the requirement pipelines, and `docs/` is the documentation agent's job.
 
 ## Steps
 
@@ -35,7 +35,7 @@ Everything else is not yours: the requirements (`requirements/REQ-*.md`) belong 
 
 ## Answer
 
-The files you changed, and what the change means for the software's code (what the conformity step should look at). Then these two last lines:
+The files you changed. Then these two last lines:
 ```
 BRANCH: <branch-name>
 VERDICT: DONE

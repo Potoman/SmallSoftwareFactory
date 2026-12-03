@@ -32,7 +32,7 @@ requirements/REQ-xxx-*.md (new, not committed)
  6. regression-tester  → retests ALL requirements present on master
 ```
 
-A human validates every tested branch before it is merged, wherever it comes from (`run`, `update`, `test`, `watch`, the conformity branch of F4). The paused pipeline is kept by a LangGraph checkpointer in `.factory/checkpoints.sqlite` (`.factory/products/<name>/checkpoints.sqlite` for a separate product), so the command that started it can end and `approve` or `reject` resumes it later. A rejection does not use the `--max-attempts` budget, which counts the automatic fixes after a failed test. `watch` does not wait: it goes on with the other branches.
+A human validates every tested branch before it is merged, wherever it comes from (`run`, `update`, `test`, `watch`). The paused pipeline is kept by a LangGraph checkpointer in `.factory/checkpoints.sqlite` (`.factory/products/<name>/checkpoints.sqlite` for a separate product), so the command that started it can end and `approve` or `reject` resumes it later. A rejection does not use the `--max-attempts` budget, which counts the automatic fixes after a failed test. `watch` does not wait: it goes on with the other branches.
 
 A merged requirement is changed through the same chain: `/req-update` edits `requirements/<ID>-*.md` in place (uncommitted), then `factory.sh update <file>` checks the new version against the other requirements, has the implementer take it to a branch `<ID>-update-<summary>` and adapt the code, tests, merges and runs the regression.
 
@@ -42,12 +42,9 @@ The factory itself (`scripts/`, `.claude/`, the rules of `CLAUDE.md`) is changed
  F1. factory-maintainer → branch factory-<summary> (factory files only)
  F2. factory-doc        → updates the pipeline diagram in docs/ on that branch
  F3. git merge --ff-only: master gets the new factory
- F4. implementer (conform mode) → branch conform-<summary> if the software no longer follows the rules,
-     then tested, validated by a human, merged and regression-tested like any branch
-     (COMPLIANT = nothing to change)
 ```
 
-In F4, the requirements are always right and never modified; the code may change as long as every requirement stays satisfied; the tests may change as long as they still cover every requirement, and tests that cover none may be removed. `factory.sh doc` runs F2 and F3 alone.
+A factory change stops there: it does not touch the product. The new rules apply to the next requirement pipelines. `factory.sh doc` runs F2 and F3 alone.
 
 Orchestration is done by a LangGraph graph in `scripts/softwarefactory/` (Python, run by uv), started with `scripts/factory.sh` (run `./scripts/factory.sh --help`). The agents live in `.claude/agents/`; the graph runs each one headless with `claude -p`, on the user's Claude Code login (no API key). The orchestrator is Python (3.10 or newer). Its dependencies are declared in `scripts/pyproject.toml` and pinned in `scripts/uv.lock`; `scripts/factory.sh` runs it with uv, in an environment kept in `.factory/venv`. The host needs git, uv, the `claude` CLI and Docker or Podman.
 
@@ -58,11 +55,10 @@ The software is built in the **product repository**. By default it is this repos
 With a separate product repository:
 
 - The product holds only its requirements, in `requirements/`, and the software the agents write for them. Nothing that comes from the factory is written or committed in it: no `CLAUDE.md`, no `requirements/_TEMPLATE.md`, no `.gitignore` or `.gitattributes` for the factory, no runtime state.
-- Every requirement pipeline (`check`, `run`, `update`, `test`, `approve`, `reject`, `regress`, `watch`) and F4 work on the product: its `requirements/`, its `master`, its `REQ-*` and `conform-*` branches, candidates, merges and regression. Requirement paths given to `factory.sh` are relative to the product. `/req-new` and `/req-update` take the template from `requirements/_TEMPLATE.md` of this repository, write in the product's `requirements/` (created if missing) and take the next free ID from the product.
+- Every requirement pipeline (`check`, `run`, `update`, `test`, `approve`, `reject`, `regress`, `watch`) work on the product: its `requirements/`, its `master`, its `REQ-*` branches, candidates, merges and regression. Requirement paths given to `factory.sh` are relative to the product. `/req-new` and `/req-update` take the template from `requirements/_TEMPLATE.md` of this repository, write in the product's `requirements/` (created if missing) and take the next free ID from the product.
 - The agents work inside the product. The orchestrator gives them on the command line, on each call, their definition from `.claude/agents/` and `.claude/settings.json` of this repository, followed by the factory rules that apply to the product: the sections "Environment", "Containers", "Requirement kinds", "Conventions" and "Rules for all agents" of this file (listed in `scripts/softwarefactory/product.py`) and the requirement template. The "Tech stack" of this file does not apply to it.
 - The product has no `CLAUDE.md`, and the agents never write one in it. Its tech stack is defined by its `kind: constraint` requirements: the first feature that sets up the stack follows them.
 - Its runtime state (reports, tested-branch log, saved pauses) is in this repository, in `.factory/products/<product folder name>/`, and its temporary worktrees in a folder of their own outside both repositories. F1 to F3 still change this repository, and their reports stay in its `.factory/reports/`.
-- In F4, the implementer brings the product in line with the factory rules it is given, on the conformity branch.
 - The agents working on the product never read the software of this repository (`src/`, `tests/`, `Dockerfile`, Cargo files, `requirements/`): the point is to see whether the product's requirements alone are enough to build it.
 
 `factory.sh init` creates the configured product repository: `git init` on `master` and one empty initial commit, nothing else. It accepts a folder that does not exist, an empty folder, or a git repository without any commit (refused otherwise, and when no separate product is configured).
@@ -104,7 +100,7 @@ A requirement that mixes both is rejected and must be split.
   - ID: `REQ-` followed by 3 digits (`REQ-001`). Unique, never reused.
   - A requirement is "merged" when its file is present on `master`. Until then it lives in its branch.
   - A merged requirement is changed with `/req-update <ID> <change>` (or edited by hand, then `factory.sh update <file>`). It keeps its ID and file name. It is never committed to `master` directly.
-- **Branch**: `<ID>-<short-title-in-kebab-case>`, e.g. `REQ-001-email-login`. Only `[a-z0-9-]` after the ID. Factory changes use `factory-<summary>`, conformity changes `conform-<summary>`.
+- **Branch**: `<ID>-<short-title-in-kebab-case>`, e.g. `REQ-001-email-login`. Only `[a-z0-9-]` after the ID. Factory changes use `factory-<summary>`.
 - **Tests**: every requirement is covered by automated tests whenever possible. Their name contains the lowercase ID (e.g. `tests/req_001_*.py`, `req-001.test.ts`).
 - **Main branch**: `master`.
 - **Reports**: agent reports go to `.factory/reports/` of the factory repository (`.factory/products/<product folder name>/reports/` for a separate product). This folder is ignored by git.

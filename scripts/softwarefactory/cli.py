@@ -11,7 +11,7 @@ from langgraph.types import Command
 from .console import FactoryError, error, info, ko, ok, step
 from .containers import cleanup_images
 from .gitops import (
-    assert_main_ready, assert_no_factory_change_in_progress, branch_exists, git, git_ok, pending_branches, sha_of,
+    assert_main_ready, assert_no_factory_change_in_progress, branch_exists, git, git_ok, pending_branches,
 )
 from .graph import build_graph, recursion_limit
 from .product import init_product
@@ -36,8 +36,8 @@ Commands:
   regress                                 retest every merged requirement on master
   watch                                   poll for new/updated REQ-* branches and test them
                                           (a tested branch then waits for approve or reject)
-  factory <change-file>                   change the factory itself, update its documentation,
-                                          then bring the software in line with the new rules
+  factory <change-file>                   change the factory itself and update its documentation
+                                          (the product is not touched)
   doc                                     update the factory documentation only
   init                                    create the product repository configured in
                                           .factory/config.json: git init on master and one
@@ -112,9 +112,9 @@ def check_environment() -> None:
 
 
 def assert_factory_ready() -> None:
-    """A factory change needs both main checkouts on a clean master, and no other factory change in progress."""
-    for repo in dict.fromkeys((ROOT, PRODUCT)):
-        assert_main_ready(repo=repo)
+    """A factory change only touches the factory repository: its main checkout on a clean master, and no other
+    factory change in progress."""
+    assert_main_ready(repo=ROOT)
     assert_no_factory_change_in_progress()
 
 
@@ -155,7 +155,6 @@ def initial_state(opts: dict) -> dict:
         if not target or not Path(target).is_file():
             raise FactoryError("Usage: factory.sh factory <change-file>")
         assert_factory_ready()
-        state["base"] = sha_of(MAIN_BRANCH, ROOT)
     elif command == "doc":
         assert_factory_ready()
         doc_branch = f"factory-docs-{datetime.now():%Y%m%d-%H%M%S}"
