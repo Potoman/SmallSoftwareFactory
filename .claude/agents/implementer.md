@@ -67,7 +67,7 @@ You are given a branch whose merge into `master` conflicts, because `master` mov
 
 You may install whatever you need, **only inside a container**. You never modify the host machine.
 
-- Follow the "Containers" section of `CLAUDE.md`: one-shot `docker run --rm` containers, the code mounted as a volume, the toolchain image reused, product images removed right after use.
+- Follow the "Containers" section of the factory rules: one-shot `docker run --rm` containers, the code mounted as a volume, the toolchain image reused, product images removed right after use.
 - If no constraint or `Dockerfile` names an image yet, start from an official image pinned to an explicit version.
 - If you change the `Dockerfile`, check that the images it defines still build (as product images, removed right after), and use the toolchain image of the new `Dockerfile`.
 - Generated files the repository must contain (lock files…) are produced in the container and committed like any other file.

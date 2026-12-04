@@ -1,0 +1,14 @@
+{
+  "name": "softwarefactory",
+  "description": "The SoftwareFactory plugin (sf).",
+  "owner": {
+    "name": "Potoman"
+  },
+  "plugins": [
+    {
+      "name": "sf",
+      "source": "./",
+      "description": "SoftwareFactory: builds a project's software with a chain of Claude Code agents, from one-sentence requirements, with a human validation before every merge."
+    }
+  ]
+}

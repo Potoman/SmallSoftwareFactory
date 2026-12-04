@@ -13,9 +13,8 @@ from .gitops import (
     assert_main_ready, branch_exists, git, git_ok, pending_branches,
 )
 from .graph import build_graph, recursion_limit
-from .product import init_product
 from .settings import (
-    BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, PRODUCT, ROOT, SEPARATE_PRODUCT, WORKTREE_ROOT, report_dir,
+    BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, PRODUCT, REPORT_DIR, ROOT, WORKTREE_ROOT,
 )
 
 USAGE = """\
@@ -35,14 +34,9 @@ Commands:
   regress                                 retest every merged requirement on master
   watch                                   poll for new/updated REQ-* branches and test them
                                           (a tested branch then waits for approve or reject)
-  init                                    create the product repository configured in
-                                          .factory/config.json: git init on master and one
-                                          empty commit (missing or empty folder, or a git
-                                          repository without any commit)
 
-The software is built in the product repository named by .factory/config.json
-({"product": "<path relative to the factory or absolute>"}), required by every command.
-Requirement paths are relative to the product repository.
+The product repository is the git repository the command is started from (a fresh git init is
+enough). Requirement paths are relative to it. Runtime state: ~/.local/state/softwarefactory/.
 
 Options:
   --max-attempts N       test attempts per branch, 1 = no automatic fix (default 3)
@@ -97,13 +91,19 @@ def check_environment() -> None:
         raise FactoryError("git is not installed.")
     if not shutil.which("claude"):
         raise FactoryError("claude (Claude Code CLI) is not on the PATH.")
-    if SEPARATE_PRODUCT and not (PRODUCT / ".git").exists():
-        raise FactoryError(f"The product repository {PRODUCT} does not exist. "
-                           "Create it with: scripts/factory.sh init")
+    if not git_ok("rev-parse", "--git-dir"):
+        raise FactoryError(f"{PRODUCT} is not a git repository. Run git init first.")
+    if PRODUCT == ROOT:
+        raise FactoryError("This is the factory's own repository: run the factory from a product repository.")
+    if not git_ok("rev-parse", "--verify", "--quiet", "HEAD"):
+        # A repository fresh from git init: the pipeline needs a master to branch from and merge into.
+        git("symbolic-ref", "HEAD", f"refs/heads/{MAIN_BRANCH}")
+        if not git_ok("commit", "-q", "--allow-empty", "-m", "Initial commit"):
+            raise FactoryError(f"Cannot create the initial commit of {PRODUCT}.")
+        info(f"Initial empty commit created on {MAIN_BRANCH}.")
     if not branch_exists(MAIN_BRANCH):
-        raise FactoryError(f"Branch '{MAIN_BRANCH}' does not exist. Make an initial commit first.")
-    report_dir(PRODUCT).mkdir(parents=True, exist_ok=True)
-    report_dir(ROOT).mkdir(parents=True, exist_ok=True)
+        raise FactoryError(f"Branch '{MAIN_BRANCH}' does not exist in {PRODUCT}.")
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
 
 
@@ -216,16 +216,7 @@ def main(argv: list[str]) -> int:
     os.chdir(ROOT)
     try:
         opts = parse_args(list(argv))
-        if not SEPARATE_PRODUCT:
-            raise FactoryError('No product repository is configured. Create .factory/config.json with '
-                               '{"product": "../MyProduct"}, then run: scripts/factory.sh init')
         info(f"Product repository: {PRODUCT}")
-        if opts["command"] == "init":
-            if opts["target"] or opts["comment"]:
-                raise UsageError
-            init_product()
-            ok(f"Product repository created: {PRODUCT}")
-            return 0
         check_environment()
         state = initial_state(opts)
         with SqliteSaver.from_conn_string(str(CHECKPOINTS_FILE)) as saver:

@@ -17,10 +17,10 @@ For a **constraint**, a check that can only run once application code exists (bu
 
 ## Steps
 
-Run the project's tools in containers, as the "Containers" section of `CLAUDE.md` says: one-shot `docker run --rm` containers with the code of your worktree mounted, the toolchain image reused, product images built from your worktree and removed right after the check. Never install anything on the host. Leave no container and no product image behind.
+Run the project's tools in containers, as the "Containers" section of the factory rules says: one-shot `docker run --rm` containers with the code of your worktree mounted, the toolchain image reused, product images built from your worktree and removed right after the check. Never install anything on the host. Leave no container and no product image behind.
 
 1. The branch name starts with the ID (`REQ-007-csv-export` → `REQ-007`). Find the matching requirement in `requirements/` and read it. If it does not exist → FAIL.
-2. Read `CLAUDE.md` and the constraint requirements to find the test command.
+2. Read the factory rules and the constraint requirements to find the test command.
 3. Look at what the branch brings to master: `git diff HEAD^1 HEAD --stat`, then the diff. `HEAD^1` is master before the merge.
 4. Run the **whole** automated test suite, if one exists. Any failure → FAIL, which also protects the already merged requirements.
 5. Decide, from the requirement's description, the checks that verify what it asks: requirements do not say how to test them. For a feature, check that this requirement's tests verify **everything** its description asks. A test that verifies nothing, or an untested behaviour, counts as a failure.

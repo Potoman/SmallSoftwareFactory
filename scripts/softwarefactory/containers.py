@@ -9,7 +9,7 @@ from .settings import MAIN_BRANCH, PRODUCT
 def cleanup_images() -> None:
     """Removes every image the agents built (label sf.factory=1), except the toolchain image of the
     Dockerfile on the product's master (sf-toolchain:<hash>), then the dangling ones. See "Containers" in
-    CLAUDE.md. Does nothing when no container engine is usable; never fails the pipeline."""
+    rules.md. Does nothing when no container engine is usable; never fails the pipeline."""
     engine = shutil.which("docker") or shutil.which("podman")
     if not engine:
         return

@@ -1,8 +1,8 @@
 # SmallSoftwareFactory
 
-A software factory driven by Claude Code agents. You write **requirements**, one sentence each, that
-say *what* the software must do. A chain of agents checks them, implements them, tests them and
-asks you before anything reaches `master`.
+A software factory driven by Claude Code agents, packaged as the Claude Code plugin `sf`. In any
+project, you write **requirements**, one sentence each, that say *what* the software must do. A chain
+of agents checks them, implements them, tests them and asks you before anything reaches `master`.
 
 - **You** decide what to build and approve every merge.
 - **The agents** decide how to build it and how to test it.
@@ -12,35 +12,46 @@ asks you before anything reaches `master`.
 ## Requirements of the host
 
 - Linux or WSL, bash, git
-- [uv](https://docs.astral.sh/uv/) (it installs the orchestrator's Python environment in `.factory/venv`)
+- [uv](https://docs.astral.sh/uv/) (it installs the orchestrator's Python environment in `~/.cache/softwarefactory/`)
 - the `claude` CLI (Claude Code), logged in
 - Docker or Podman: every build and test runs in one-shot containers, nothing is installed on the host
 
+## Installation
+
+In Claude Code, once per machine:
+
+```
+/plugin marketplace add Potoman/SmallSoftwareFactory
+/plugin install sf@softwarefactory
+```
+
+To get the latest version: `claude plugin marketplace update softwarefactory`, then `claude plugin update sf`.
+
 ## The product repository
 
-The factory builds the software in a **product repository**, separate from the factory. Every
-command needs one:
+The factory builds the software of the git repository you start Claude Code in:
 
 ```bash
-echo '{"product": "../MyProduct"}' > .factory/config.json   # local, ignored by git
-./scripts/factory.sh init                                      # git init + one empty commit
+mkdir my-project && cd my-project && git init
+claude
+> /sf:req-new The software is written in Rust.
 ```
 
 The product repository holds only its requirements (`requirements/REQ-*.md`) and the software the
-agents write for them. The factory's rules, agents, reports and saved state stay in this repository
-(`.factory/products/<product>/`).
+agents write for them: no file of the factory. The factory creates its initial commit if it has
+none. Reports and saved pauses go to `~/.local/state/softwarefactory/<project>-<hash>/`.
 
-## Pipeline of `/req-new`
+## Pipeline of `/sf:req-new`
 
 In Claude Code, describe the need in any language:
 
 ```
-/req-new When the software starts, it displays "Hello World !".
+/sf:req-new When the software starts, it displays "Hello World !".
 ```
 
 ```mermaid
 flowchart TD
-    A(["/req-new + your need"]) --> B["requirements/REQ-xxx-title.md<br/>written in the product, not committed"]
+    A(["/sf:req-new + your need"]) --> B["requirements/REQ-xxx-title.md<br/>written in the product, not committed"]
     B --> C["1 · req-checker<br/>contradiction with another requirement?<br/>kind: feature or constraint"]
     C -->|CONFLICT| X1["Stop: contradictions reported,<br/>rewording suggested"]
     C -->|OK| D["2 · implementer<br/>branch REQ-xxx-title<br/>requirement + code + tests"]
@@ -72,26 +83,39 @@ flowchart TD
    tested again.
 5. **Validate.** The pipeline pauses (exit code 3). Claude shows you the full diff and the test result
    and asks whether to merge:
-   - yes: `./scripts/factory.sh approve <branch>`;
-   - no: `./scripts/factory.sh reject <branch> "<what to change>"`. The implementer applies your
-     comment, the branch is tested again and comes back to you.
+   - yes: the branch is approved (`factory.sh approve <branch>`);
+   - no, with a comment saying what to change (`factory.sh reject <branch> "<comment>"`). The
+     implementer applies it, the branch is tested again and comes back to you.
 6. **Merge.** `master` is fast-forwarded to the exact commit that was tested. If `master` moved in the
    meantime, a new candidate is built and tested.
 7. **Regression** (`regression-tester`). Every requirement on `master` is retested.
 
-`/req-update <ID> <change>` follows the same chain for a requirement already merged: it edits the file
+`/sf:req-update <ID> <change>` follows the same chain for a requirement already merged: it edits the file
 in place, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
 
 ## Changing the factory
 
 Open Claude Code in this repository and ask for the change. It is made on a branch `factory-…`,
 with the pipeline diagram in `docs/` updated when the pipeline changes, and merged into `master` only
-once you approved its full diff. The product is not touched: the new rules apply to the next
+once you approved its full diff. Products are not touched: the new rules apply to their next
 requirements.
+
+To try the factory as it is on disk, without installing it, use the `test/` folder (ignored by git),
+a product repository of its own:
+
+```bash
+mkdir -p test && cd test && git init
+claude --plugin-dir ..
+> /sf:req-new The software is written in Rust.
+```
+
+`--plugin-dir` loads the plugin from this folder for the session: edits are picked up at the next
+start, or with `/reload-plugins`.
 
 ## Commands
 
-All of them go through `./scripts/factory.sh` (`--help` for the details):
+The skills run them for you. By hand, run `scripts/factory.sh` of the plugin from the product
+repository (`--help` for the details):
 
 | Command | What it does |
 |---|---|
@@ -102,7 +126,6 @@ All of them go through `./scripts/factory.sh` (`--help` for the details):
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline |
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
-| `init` | create the configured product repository |
 
 Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error, `3` waiting for your
 validation.
@@ -111,10 +134,12 @@ validation.
 
 | Path | Content |
 |---|---|
-| `CLAUDE.md` | the rules every agent follows |
-| `.claude/agents/` | the agents: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
-| `.claude/skills/` | `/req-new`, `/req-update` |
+| `.claude-plugin/` | the plugin manifest (`sf`) and its marketplace (`softwarefactory`) |
+| `skills/` | `/sf:req-new`, `/sf:req-update` |
+| `.claude/agents/` | the agents run by the orchestrator: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
+| `rules.md` | the rules every agent follows |
+| `CLAUDE.md` | how to develop the factory itself |
 | `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git and container helpers) |
 | `docs/factory-pipeline.*` | the full pipeline diagram |
 | `requirements/_TEMPLATE.md` | the requirement template (the requirements themselves live in the product) |
-| `.factory/` | local only: config, reports, saved pauses, Python environment |
+| `test/` | local only: a product repository to try the factory |

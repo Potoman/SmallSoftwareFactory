@@ -1,0 +1,9 @@
+{
+  "name": "sf",
+  "description": "SoftwareFactory: builds a project's software with a chain of Claude Code agents, from one-sentence requirements, with a human validation before every merge.",
+  "author": {
+    "name": "Potoman"
+  },
+  "repository": "https://github.com/Potoman/SmallSoftwareFactory",
+  "license": "MIT"
+}

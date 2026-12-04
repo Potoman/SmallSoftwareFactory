@@ -1,7 +1,9 @@
-# SoftwareFactory runtime (agent reports, tested-branch log)
+# Product repository used to test the factory (a git repository of its own)
+/test/
+
+# Local runtime of the first versions of the factory (now in ~/.local/state and ~/.cache)
 .factory/
 
 # Personal Claude Code settings
 .claude/settings.local.json
 CLAUDE.local.md
-

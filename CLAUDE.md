@@ -1,116 +1,23 @@
 # SoftwareFactory
 
-SoftwareFactory builds a software, in a product repository of its own, with a chain of agents, from the requirements written in the product's `requirements/`. This repository holds only the factory.
+This repository is the SoftwareFactory, a Claude Code plugin named `sf`. Installed in a project, it builds that project's software with a chain of agents, from requirements written in the project's `requirements/` (`/sf:req-new`, `/sf:req-update`). This repository holds only the factory: no software is ever built in it.
 
-## Process
+## Layout
 
-```
-requirements/REQ-xxx-*.md (new, not committed)
-        │
-        ▼
- 1. req-checker        → contradicts an existing requirement?  CONFLICT = stop
-        │ OK      + classifies it: feature or constraint
-        ▼
- 2. implementer        → branch <ID>-<short-title> (requirement + code + tests committed)
-        │
-        ▼
- 3. candidate commit   = master + merge --no-ff of the branch (temporary worktree)
-    │ conflict → back to the implementer (it merges master into its branch)
-    ▼
-    branch-tester      → tests THAT commit against the requirement + the whole suite
-        │ PASS                          │ FAIL → back to the implementer (with the report)
-        ▼
- 4. human validation   → the pipeline pauses (exit code 3) until `factory.sh approve <branch>`
-        │ approved          or `factory.sh reject <branch> "<comment>"`
-        │                   │ rejected → back to the implementer (with the comment), then 3. again
-        ▼
- 5. git merge --ff-only <candidate>: master becomes exactly the tested commit
-    (refused if master moved in the meantime → new candidate, new test; the approval holds
-     if the branch did not change)
-        │
-        ▼
- 6. regression-tester  → retests ALL requirements present on master
-```
+- `.claude-plugin/`: the plugin manifest (`plugin.json`) and the marketplace that lists it (`marketplace.json`).
+- `skills/`: the user's entry points, `req-new` and `req-update`.
+- `.claude/agents/`: the agents the orchestrator runs headless with `claude -p` (`req-checker`, `implementer`, `branch-tester`, `regression-tester`). They are not plugin components: the orchestrator passes them on the command line, with `.claude/settings.json`.
+- `rules.md`: the rules every agent follows, given with its instructions together with `requirements/_TEMPLATE.md`.
+- `scripts/`: the orchestrator, a LangGraph graph in Python (`scripts/softwarefactory/`) started by `scripts/factory.sh` and run by uv. It works on the git repository it is started from.
+- `docs/factory-pipeline.*`: the pipeline diagram. `README.md`: the user documentation.
 
-A human validates every tested branch before it is merged, wherever it comes from (`run`, `update`, `test`, `watch`). The paused pipeline is kept by a LangGraph checkpointer in `.factory/products/<name>/checkpoints.sqlite`, so the command that started it can end and `approve` or `reject` resumes it later. A rejection does not use the `--max-attempts` budget, which counts the automatic fixes after a failed test. `watch` does not wait: it goes on with the other branches.
-
-A merged requirement is changed through the same chain: `/req-update` edits `requirements/<ID>-*.md` in place (uncommitted), then `factory.sh update <file>` checks the new version against the other requirements, has the implementer take it to a branch `<ID>-update-<summary>` and adapt the code, tests, merges and runs the regression.
+The pipeline itself (check, implement, test the candidate merge, human validation, merge, regression) is described in `README.md` and drawn in `docs/factory-pipeline.png`.
 
 ## Changing the factory
 
-The factory itself (`scripts/`, `.claude/`, `CLAUDE.md`, `docs/`, `README.md`) is changed directly in a Claude Code session in this repository, never by the pipeline:
+The factory is changed directly in a Claude Code session in this repository:
 
-1. Work on a branch `factory-<summary>`.
-2. When the change alters the pipeline, update `docs/factory-pipeline.mmd` and render `docs/factory-pipeline.svg` and `.png` (white background, scale 2) in a one-shot `minlag/mermaid-cli` container, at the version its first line records. Keep `README.md` in line.
-3. Show the user the full diff. Merge into `master` and push only once the user approves.
-
-A factory change does not touch the product: the new rules apply to the next requirement pipelines.
-
-Orchestration is done by a LangGraph graph in `scripts/softwarefactory/` (Python, run by uv), started with `scripts/factory.sh` (run `./scripts/factory.sh --help`). The agents live in `.claude/agents/`; the graph runs each one headless with `claude -p`, on the user's Claude Code login (no API key). The orchestrator is Python (3.10 or newer). Its dependencies are declared in `scripts/pyproject.toml` and pinned in `scripts/uv.lock`; `scripts/factory.sh` runs it with uv, in an environment kept in `.factory/venv`. The host needs git, uv, the `claude` CLI and Docker or Podman.
-
-## Product repository
-
-The software is built in the **product repository**, separate from this one and named by a local `.factory/config.json` (ignored by git): `{"product": "../SmallSoftwareFactory-test"}`, a path relative to the root of this repository, or absolute. Every command refuses to start without it, or when it names this repository. `factory.sh` prints the product repository it works on when it starts.
-
-In the product repository:
-
-- The product holds only its requirements, in `requirements/`, and the software the agents write for them. Nothing that comes from the factory is written or committed in it: no `CLAUDE.md`, no `requirements/_TEMPLATE.md`, no `.gitignore` or `.gitattributes` for the factory, no runtime state.
-- Every requirement pipeline (`check`, `run`, `update`, `test`, `approve`, `reject`, `regress`, `watch`) work on the product: its `requirements/`, its `master`, its `REQ-*` branches, candidates, merges and regression. Requirement paths given to `factory.sh` are relative to the product. `/req-new` and `/req-update` take the template from `requirements/_TEMPLATE.md` of this repository, write in the product's `requirements/` (created if missing) and take the next free ID from the product.
-- The agents work inside the product. The orchestrator gives them on the command line, on each call, their definition from `.claude/agents/` and `.claude/settings.json` of this repository, followed by the factory rules that apply to the product: the sections "Environment", "Containers", "Requirement kinds", "Conventions" and "Rules for all agents" of this file (listed in `scripts/softwarefactory/product.py`) and the requirement template.
-- The product has no `CLAUDE.md`, and the agents never write one in it. Its tech stack is defined by its `kind: constraint` requirements: the first feature that sets up the stack follows them.
-- Its runtime state (reports, tested-branch log, saved pauses) is in this repository, in `.factory/products/<product folder name>/`, and its temporary worktrees in a folder of their own outside both repositories.
-
-`factory.sh init` creates the configured product repository: `git init` on `master` and one empty initial commit, nothing else. It accepts a folder that does not exist, an empty folder, or a git repository without any commit (refused otherwise).
-
-## Environment
-
-- Everything runs in a Unix environment (Linux, or WSL on a Windows machine). Use POSIX paths and bash.
-- No Windows-specific tooling: no PowerShell, `.bat`/`.cmd` files or Windows paths. Shell scripts are bash, with a `#!/usr/bin/env bash` shebang.
-- Text files use LF line endings (enforced by `.gitattributes`).
-
-## Containers
-
-Agents never install anything on the host: every tool the project needs (compiler, test runner…) runs in a container. Containers are **one-shot**, and images have a known lifecycle. This applies to `docker` and `podman` alike.
-
-- **One-shot containers.** Always `docker run --rm`, in the foreground: the container is removed as soon as its command ends. Never keep one alive or reuse it: no `-d`, no `docker start`, `docker exec`, `docker attach` or `docker commit`. To run several commands, chain them in one `docker run … sh -c '…'`.
-- **The code is mounted, never copied into an image**, for all the agents' work (build, tests, lock files):
-  `docker run --rm -v "$PWD":/src -w /src --user "$(id -u):$(id -g)" <toolchain-image> sh -c '…'`.
-  Running as your own user keeps the generated files owned by you. Tool caches stay in a folder of the repository that git ignores.
-- **Toolchain image** (the tools only, no code):
-  - If the `Dockerfile` has a stage named `toolchain`, the image is that stage, tagged `sf-toolchain:<hash>` where `<hash>` is `sha256sum Dockerfile | cut -c1-12`. Build it only if it does not exist yet (`docker image inspect` fails): `docker build --target toolchain --label sf.factory=1 -t sf-toolchain:<hash> .`. Every agent and branch with the same `Dockerfile` reuses it.
-  - Otherwise, it is the official image the build stage starts from (today the `FROM … AS build` image): nothing to build.
-  - Extra tools a single command needs are installed inside its one-shot container, in the same `docker run`.
-- **Product images** (`docker build --target test`, the runtime image): only to check what the requirements say about them. Tag them `sf-product-<branch>-$RANDOM` with `--label sf.factory=1`, and remove them with `docker rmi -f` as soon as the check is done, also when it fails.
-- **Official base images** pulled from a registry are a download cache: keep them.
-- **Cleanup.** An agent never removes a toolchain image. Before its final answer, it checks that it leaves no container (`docker ps -a`) and no product image (`docker images --filter label=sf.factory=1`), and says so in its report. After each pipeline, the orchestrator removes every `sf.factory=1` image except the toolchain image of the `Dockerfile` on `master`.
-
-## Requirement kinds
-
-The factory, not the author, decides the kind of each requirement (the `req-checker` classifies it, the implementer writes `kind:` in its frontmatter):
-
-- `feature`: an observable behaviour of the software. Implemented with code and automated tests.
-- `constraint`: a technical rule on how the software is built (language, framework, tooling, conventions, layout). No feature code of its own: it is merged once recorded, and every later requirement must follow it. Its checks that need application code are "not applicable yet" until such code exists.
-
-A requirement that mixes both is rejected and must be split.
-
-## Conventions
-
-- **Requirement**: `requirements/<ID>-<short-title>.md`, following the requirement template (`requirements/_TEMPLATE.md` of the factory repository).
-  - It says what is required, never how to test it: the agents decide, from its description, how to verify it.
-  - ID: `REQ-` followed by 3 digits (`REQ-001`). Unique, never reused.
-  - A requirement is "merged" when its file is present on `master`. Until then it lives in its branch.
-  - A merged requirement is changed with `/req-update <ID> <change>` (or edited by hand, then `factory.sh update <file>`). It keeps its ID and file name. It is never committed to `master` directly.
-- **Branch**: `<ID>-<short-title-in-kebab-case>`, e.g. `REQ-001-email-login`. Only `[a-z0-9-]` after the ID. Factory changes use `factory-<summary>`.
-- **Tests**: every requirement is covered by automated tests whenever possible. Their name contains the lowercase ID (e.g. `tests/req_001_*.py`, `req-001.test.ts`).
-- **Main branch**: `master`.
-- **Reports**: agent reports go to `.factory/products/<product folder name>/reports/` of the factory repository. This folder is ignored by git.
-- **Language**: everything in the repository (code, comments, requirements, commit messages, reports) is written in English.
-
-## Rules for all agents
-
-- Never modify an existing requirement, except the one being implemented or updated.
-- Never modify `master`: only the orchestrator moves it, after a human approved the tested branch. No push, no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
-- End the final answer with a `VERDICT: <VALUE>` line (values defined by each agent). The orchestrator reads this line.
-- Keep it simple. Do exactly what the requirement asks, in the simplest way that works. Do not add behaviour, edge cases, options or abstractions it does not ask for.
-- Do not over-interpret. When a requirement is silent on a point, leave it unspecified rather than inventing a rule. If a point is truly ambiguous and blocks the work, ask (or report it) instead of guessing.
-- Comment as little as possible. Write code that explains itself through its names and structure. Add a comment only when the code cannot make something clear on its own, typically a reason that comes from outside the code (an external constraint, a tool or platform quirk, a requirement that looks surprising).
+1. Work on a branch `factory-<summary>`. Follow the "Environment" section of `rules.md`, and write everything in English.
+2. Test the change in `test/` (ignored by git), a product repository of its own: `mkdir -p test && cd test && git init && claude --plugin-dir ..`, then `/sf:req-new …`.
+3. When the change alters the pipeline, update `docs/factory-pipeline.mmd` and render `docs/factory-pipeline.svg` and `.png` (white background, scale 2) in a one-shot `minlag/mermaid-cli` container, at the version its first line records. Keep `README.md` in line.
+4. Show the user the full diff. Merge into `master` and push only once the user approves.

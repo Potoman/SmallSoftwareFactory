@@ -1,8 +1,9 @@
 %% Rendered with minlag/mermaid-cli:11.12.0
 flowchart TD
-    subgraph REQ["Requirement pipeline · product repository"]
-        NEW(["/req-new → run"]) --> CHECK["1 · req-checker"]
-        UPD(["/req-update → update"]) --> CHECK
+    subgraph REQ["Requirement pipeline · the product: the git repository Claude Code runs in"]
+        direction TB
+        NEW(["/sf:req-new → run"]) --> CHECK["1 · req-checker"]
+        UPD(["/sf:req-update → update"]) --> CHECK
         CHKONLY(["check"]):::entry --> CHECK
         CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main
         CHECK -->|"other, or no KIND"| S1["Stop: rejected"]:::stop
@@ -33,15 +34,6 @@ flowchart TD
         REG -->|"PASS"| DONE(["Done"]):::main
         REG -->|"FAIL or other"| S6["Stop: regression,<br/>master not rolled back"]:::stop
     end
-
-    subgraph SETUP["Separate product setup"]
-        INIT(["init"]):::entry --> MKPROD["configured product repository:<br/>git init on master<br/>+ one empty commit"]
-        MKPROD -->|"created"| DI(["Done"]):::main
-        MKPROD -->|"none configured, folder neither<br/>empty nor a repo without<br/>commit, or git fails"| S11["Error: exit 2"]:::stop
-    end
-
-    %% Invisible link: stack the two flows vertically
-    S6 ~~~ INIT
 
     classDef stop fill:#fbecec,stroke:#b3261e,color:#8c1d18
     classDef main fill:#e1f1ee,stroke:#0b7663,color:#075e4f
