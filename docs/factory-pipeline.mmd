@@ -34,27 +34,14 @@ flowchart TD
         REG -->|"FAIL or other"| S6["Stop: regression,<br/>master not rolled back"]:::stop
     end
 
-    subgraph FAC["Factory change flow · factory repository only"]
-        USF(["/update-software-factory → factory"]) --> F1["F1 · factory-maintainer<br/>factory-* branch"]
-        F1 -->|"not DONE, or bad branch"| S7["Stop: no factory change"]:::stop
-        F1 -->|"DONE + BRANCH"| F2["F2 · factory-doc"]
-        DOC(["doc: new factory-docs-* branch"]):::entry --> F2
-        F2 -->|"other"| S8["Stop: not documented"]:::stop
-        F2 -->|"doc only: UNCHANGED"| DD(["Done: branch deleted"]):::main
-        F2 -->|"DONE or UNCHANGED"| F3["F3 · merge --ff-only"]:::main
-        F3 -->|"master moved"| S9["Stop: merge refused"]:::stop
-        F3 -->|"merged"| DM(["Done: product not touched"]):::main
-    end
-
     subgraph SETUP["Separate product setup"]
         INIT(["init"]):::entry --> MKPROD["configured product repository:<br/>git init on master<br/>+ one empty commit"]
         MKPROD -->|"created"| DI(["Done"]):::main
         MKPROD -->|"none configured, folder neither<br/>empty nor a repo without<br/>commit, or git fails"| S11["Error: exit 2"]:::stop
     end
 
-    %% Invisible links: stack the three flows vertically
-    S6 ~~~ USF
-    DM ~~~ INIT
+    %% Invisible link: stack the two flows vertically
+    S6 ~~~ INIT
 
     classDef stop fill:#fbecec,stroke:#b3261e,color:#8c1d18
     classDef main fill:#e1f1ee,stroke:#0b7663,color:#075e4f

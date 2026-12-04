@@ -3,7 +3,6 @@ import shutil
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
@@ -11,7 +10,7 @@ from langgraph.types import Command
 from .console import FactoryError, error, info, ko, ok, step
 from .containers import cleanup_images
 from .gitops import (
-    assert_main_ready, assert_no_factory_change_in_progress, branch_exists, git, git_ok, pending_branches,
+    assert_main_ready, branch_exists, git, git_ok, pending_branches,
 )
 from .graph import build_graph, recursion_limit
 from .product import init_product
@@ -36,17 +35,14 @@ Commands:
   regress                                 retest every merged requirement on master
   watch                                   poll for new/updated REQ-* branches and test them
                                           (a tested branch then waits for approve or reject)
-  factory <change-file>                   change the factory itself and update its documentation
-                                          (the product is not touched)
-  doc                                     update the factory documentation only
   init                                    create the product repository configured in
                                           .factory/config.json: git init on master and one
                                           empty commit (missing or empty folder, or a git
                                           repository without any commit)
 
 The software is built in the product repository named by .factory/config.json
-({"product": "<path relative to the factory or absolute>"}), required by every command except
-factory and doc. Requirement paths are relative to the product repository.
+({"product": "<path relative to the factory or absolute>"}), required by every command.
+Requirement paths are relative to the product repository.
 
 Options:
   --max-attempts N       test attempts per branch, 1 = no automatic fix (default 3)
@@ -111,13 +107,6 @@ def check_environment() -> None:
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
 
 
-def assert_factory_ready() -> None:
-    """A factory change only touches the factory repository: its main checkout on a clean master, and no other
-    factory change in progress."""
-    assert_main_ready(repo=ROOT)
-    assert_no_factory_change_in_progress()
-
-
 def initial_state(opts: dict) -> dict:
     """Validates the command and its target, and returns the state the graph starts from."""
     command, target = opts["command"], opts["target"]
@@ -151,15 +140,6 @@ def initial_state(opts: dict) -> dict:
         if not BRANCH_PATTERN.match(target):
             raise FactoryError("Usage: factory.sh test <REQ-xxx-kebab-title>")
         state.update(branch=target, attempt=1, stale=0)
-    elif command == "factory":
-        if not target or not Path(target).is_file():
-            raise FactoryError("Usage: factory.sh factory <change-file>")
-        assert_factory_ready()
-    elif command == "doc":
-        assert_factory_ready()
-        doc_branch = f"factory-docs-{datetime.now():%Y%m%d-%H%M%S}"
-        git("branch", doc_branch, MAIN_BRANCH, cwd=ROOT)
-        state["branch"] = doc_branch
     elif command in ("approve", "reject"):
         if not target or (command == "reject" and not opts["comment"].strip()):
             raise UsageError
@@ -236,11 +216,10 @@ def main(argv: list[str]) -> int:
     os.chdir(ROOT)
     try:
         opts = parse_args(list(argv))
-        if opts["command"] not in ("factory", "doc"):
-            if not SEPARATE_PRODUCT:
-                raise FactoryError('No product repository is configured. Create .factory/config.json with '
-                                   '{"product": "../MyProduct"}, then run: scripts/factory.sh init')
-            info(f"Product repository: {PRODUCT}")
+        if not SEPARATE_PRODUCT:
+            raise FactoryError('No product repository is configured. Create .factory/config.json with '
+                               '{"product": "../MyProduct"}, then run: scripts/factory.sh init')
+        info(f"Product repository: {PRODUCT}")
         if opts["command"] == "init":
             if opts["target"] or opts["comment"]:
                 raise UsageError

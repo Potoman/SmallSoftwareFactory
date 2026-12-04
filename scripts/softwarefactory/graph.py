@@ -19,12 +19,12 @@ from langgraph.types import interrupt
 from .agents import run_agent, run_on_main, save_report
 from .console import FactoryError, info, ko, ok, step
 from .gitops import (
-    assert_main_ready, branch_exists, check_branch, git, git_ok, git_out, record_tested, req_id,
+    assert_main_ready, branch_exists, git, git_ok, git_out, record_tested, req_id,
     sha_of, worktree,
 )
 from .settings import (
-    BRANCH_PATTERN, FACTORY_BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
-    PRODUCT, ROOT,
+    BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
+    PRODUCT,
 )
 
 
@@ -228,56 +228,11 @@ def regression(state: State) -> State:
     return {"failed": True}
 
 
-# ---------------------------------------------------------------- factory change
-
-def factory_change(state: State) -> State:
-    step(f"F1. Factory change: {state['target']}")
-    result = run_on_main("factory-maintainer", f"Change to make to the SoftwareFactory: {state['target']}",
-                         "factory-change", state["permission_mode"], repo=ROOT)
-    if result.verdict != "DONE":
-        ko(f"Factory maintainer did not finish ({result.verdict}). See {result.report}")
-        return {"failed": True}
-    if not check_branch(result.branch, FACTORY_BRANCH_PATTERN, "factory", ROOT):
-        return {"failed": True}
-    ok(f"Branch {result.branch} proposed.")
-    return {"branch": result.branch}
-
-
-def factory_doc(state: State) -> State:
-    step(f"F2. Documentation on {state['branch']}")
-    result = run_on_main("factory-doc", f"Branch to document: {state['branch']}", "factory-doc",
-                         state["permission_mode"], repo=ROOT)
-    if result.verdict == "DONE":
-        ok("Documentation updated.")
-    elif result.verdict == "UNCHANGED":
-        ok("Documentation already up to date.")
-    else:
-        ko(f"Documentation not updated ({result.verdict}). See {result.report}")
-        return {"failed": True}
-    return {"verdict": result.verdict}
-
-
-def drop_doc_branch(state: State) -> State:
-    git("branch", "-D", state["branch"], cwd=ROOT)
-    return {}
-
-
-def ff_merge(state: State) -> State:
-    branch = state["branch"]
-    step(f"F3. Fast-forward {MAIN_BRANCH} to {branch}")
-    assert_main_ready(repo=ROOT)
-    if git_ok("merge", "--ff-only", branch, cwd=ROOT):
-        ok(f"{MAIN_BRANCH} is now {git_out('rev-parse', '--short', MAIN_BRANCH, cwd=ROOT)}.")
-        return {}
-    ko(f"{MAIN_BRANCH} cannot be fast-forwarded to {branch}: it moved.")
-    return {"failed": True}
-
-
 # ---------------------------------------------------------------- routes
 
 ENTRY = {
     "check": "check", "run": "check", "update": "check", "test": "branch_test",
-    "regress": "regression", "factory": "factory_change", "doc": "factory_doc",
+    "regress": "regression",
 }
 
 
@@ -305,18 +260,9 @@ def after_merge(state: State) -> str:
     return END if state.get("failed") else "branch_test"
 
 
-def after_factory_doc(state: State) -> str:
-    if state.get("failed"):
-        return END
-    if state["command"] == "doc" and state["verdict"] == "UNCHANGED":
-        return "drop_doc_branch"
-    return "ff_merge"
-
-
 def build_graph(checkpointer):
     graph = StateGraph(State)
-    for node in (check, implement, branch_test, validate, fix, merge, regression,
-                 factory_change, factory_doc, drop_doc_branch, ff_merge):
+    for node in (check, implement, branch_test, validate, fix, merge, regression):
         graph.add_node(node.__name__, node)
 
     graph.add_conditional_edges(START, lambda state: ENTRY[state["command"]], sorted(set(ENTRY.values())))
@@ -327,10 +273,6 @@ def build_graph(checkpointer):
     graph.add_conditional_edges("fix", unless_failed("branch_test"), ["branch_test", END])
     graph.add_conditional_edges("merge", after_merge, ["regression", "branch_test", END])
     graph.add_edge("regression", END)
-    graph.add_conditional_edges("factory_change", unless_failed("factory_doc"), ["factory_doc", END])
-    graph.add_conditional_edges("factory_doc", after_factory_doc, ["ff_merge", "drop_doc_branch", END])
-    graph.add_edge("drop_doc_branch", END)
-    graph.add_edge("ff_merge", END)
     return graph.compile(checkpointer=checkpointer)
 
 

@@ -4,8 +4,8 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
-from .console import FactoryError, ko
-from .settings import BRANCH_PATTERN, MAIN_BRANCH, PRODUCT, ROOT, TESTED_FILE, WORKTREE_ROOT
+from .console import FactoryError
+from .settings import BRANCH_PATTERN, MAIN_BRANCH, PRODUCT, TESTED_FILE, WORKTREE_ROOT
 
 
 def git(*args: str, cwd: Path = PRODUCT) -> subprocess.CompletedProcess:
@@ -68,27 +68,8 @@ def worktree(ref: str, name: str):
         git("worktree", "remove", "--force", str(path))
 
 
-def check_branch(branch: str, pattern: re.Pattern, what: str, repo: Path = PRODUCT) -> bool:
-    if not branch or not pattern.match(branch):
-        ko(f"Invalid {what} branch name '{branch}'.")
-        return False
-    if not branch_exists(branch, repo):
-        ko(f"Branch '{branch}' was announced but does not exist.")
-        return False
-    return True
-
-
 def unmerged_branches(repo: Path = PRODUCT) -> list[str]:
     return git_out("branch", "--no-merged", MAIN_BRANCH, "--format=%(refname:short)", cwd=repo).splitlines()
-
-
-def assert_no_factory_change_in_progress() -> None:
-    """Two factory changes would rewrite the same rules. The product's branches do not block one."""
-    open_branches = [b for b in unmerged_branches(ROOT) if b.startswith("factory-")]
-    if open_branches:
-        raise FactoryError(
-            "A factory change is still in progress. Finish or delete it first:\n" + "\n".join(open_branches)
-        )
 
 
 def record_tested(branch: str, branch_sha: str, verdict: str) -> None:

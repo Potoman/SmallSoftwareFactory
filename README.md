@@ -19,7 +19,7 @@ asks you before anything reaches `master`.
 ## The product repository
 
 The factory builds the software in a **product repository**, separate from the factory. Every
-command except `factory` and `doc` needs one:
+command needs one:
 
 ```bash
 echo '{"product": "../MyProduct"}' > .factory/config.json   # local, ignored by git
@@ -84,13 +84,10 @@ in place, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
 
 ## Changing the factory
 
-```
-/update-software-factory <what to change>
-```
-
-The `factory-maintainer` makes the change on a branch `factory-…`, `factory-doc` updates the
-pipeline diagram in `docs/`, then the branch is merged into `master`. The product is not touched:
-the new rules apply to the next requirements.
+Open Claude Code in this repository and ask for the change. It is made on a branch `factory-…`,
+with the pipeline diagram in `docs/` updated when the pipeline changes, and merged into `master` only
+once you approved its full diff. The product is not touched: the new rules apply to the next
+requirements.
 
 ## Commands
 
@@ -105,7 +102,6 @@ All of them go through `./scripts/factory.sh` (`--help` for the details):
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline |
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
-| `factory <change-file>` / `doc` | change the factory / update its diagram only |
 | `init` | create the configured product repository |
 
 Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error, `3` waiting for your
@@ -116,9 +112,9 @@ validation.
 | Path | Content |
 |---|---|
 | `CLAUDE.md` | the rules every agent follows |
-| `.claude/agents/` | the agents: `req-checker`, `implementer`, `branch-tester`, `regression-tester`, `factory-maintainer`, `factory-doc` |
-| `.claude/skills/` | `/req-new`, `/req-update`, `/update-software-factory` |
+| `.claude/agents/` | the agents: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
+| `.claude/skills/` | `/req-new`, `/req-update` |
 | `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git and container helpers) |
-| `docs/factory-pipeline.*` | the full pipeline diagram, kept up to date by `factory-doc` |
+| `docs/factory-pipeline.*` | the full pipeline diagram |
 | `requirements/_TEMPLATE.md` | the requirement template (the requirements themselves live in the product) |
 | `.factory/` | local only: config, reports, saved pauses, Python environment |
