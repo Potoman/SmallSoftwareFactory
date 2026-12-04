@@ -1,6 +1,6 @@
 %% Rendered with minlag/mermaid-cli:11.12.0
 flowchart TD
-    subgraph REQ["Requirement pipeline · product repository (default: the factory repository)"]
+    subgraph REQ["Requirement pipeline · product repository"]
         NEW(["/req-new → run"]) --> CHECK["1 · req-checker"]
         UPD(["/req-update → update"]) --> CHECK
         CHKONLY(["check"]):::entry --> CHECK

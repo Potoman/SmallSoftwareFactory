@@ -6,7 +6,7 @@ argument-hint: <REQ-xxx> <free-form description of the change>
 
 Change requested by the user: $ARGUMENTS
 
-**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute), or this repository itself when that file or key is missing. Below, `<product>` is that folder: run every git command in it (`git -C <product> …`). When it is another repository, never read the software or the requirements of this one, and write nothing in the product but the requirement. `<state>` is the product's runtime folder, in this repository: `.factory/products/<product folder name>` for another repository, `.factory` for this one.
+**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute). If that file or key is missing, or names this repository, stop and tell the user to configure a product repository (`{"product": "../MyProduct"}`, then `./scripts/factory.sh init`). Below, `<product>` is that folder: run every git command in it (`git -C <product> …`), and write nothing in it but the requirement. `<state>` is the product's runtime folder, in this repository: `.factory/products/<product folder name>`.
 
 1. **Find the requirement.** The first argument is its ID (`REQ-` + 3 digits); the rest is the change. If there is no ID, or no change, ask the user.
    - It must be merged in the product: `git -C <product> ls-tree --name-only master requirements/ | grep "^requirements/<ID>-"`.

@@ -44,9 +44,9 @@ Commands:
                                           empty commit (missing or empty folder, or a git
                                           repository without any commit)
 
-The software is built in the product repository: the "product" of .factory/config.json
-({"product": "<path relative to the factory or absolute>"}), or the factory repository itself.
-Requirement paths are relative to the product repository.
+The software is built in the product repository named by .factory/config.json
+({"product": "<path relative to the factory or absolute>"}), required by every command except
+factory and doc. Requirement paths are relative to the product repository.
 
 Options:
   --max-attempts N       test attempts per branch, 1 = no automatic fix (default 3)
@@ -236,7 +236,11 @@ def main(argv: list[str]) -> int:
     os.chdir(ROOT)
     try:
         opts = parse_args(list(argv))
-        info(f"Product repository: {PRODUCT}" + ("" if SEPARATE_PRODUCT else " (the factory repository itself)"))
+        if opts["command"] not in ("factory", "doc"):
+            if not SEPARATE_PRODUCT:
+                raise FactoryError('No product repository is configured. Create .factory/config.json with '
+                                   '{"product": "../MyProduct"}, then run: scripts/factory.sh init')
+            info(f"Product repository: {PRODUCT}")
         if opts["command"] == "init":
             if opts["target"] or opts["comment"]:
                 raise UsageError

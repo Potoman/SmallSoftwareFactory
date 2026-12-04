@@ -15,7 +15,7 @@ MAX_STALE_RETRIES = 3
 
 def product_root() -> Path:
     """The repository the requirement pipelines build: the "product" of .factory/config.json
-    (relative to ROOT, or absolute), or the factory repository itself."""
+    (relative to ROOT, or absolute). ROOT when none is configured: only factory and doc work then."""
     if not CONFIG_FILE.is_file():
         return ROOT
     try:

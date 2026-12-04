@@ -1,11 +1,11 @@
-"""The product repository, when it is not the factory repository itself (see "Product repository"
+"""The product repository (see "Product repository"
 in CLAUDE.md)."""
 
 from .console import FactoryError
 from .gitops import git, git_ok
 from .settings import MAIN_BRANCH, PRODUCT, ROOT, SEPARATE_PRODUCT
 
-# The sections of the factory's CLAUDE.md that apply to a product. Its "Tech stack" is not one of them.
+# The sections of the factory's CLAUDE.md that apply to a product.
 PRODUCT_SECTIONS = ("Environment", "Containers", "Requirement kinds", "Conventions", "Rules for all agents")
 
 HEADER = f"""# Factory rules for the product {PRODUCT.name}
@@ -20,8 +20,6 @@ nothing of the factory's runtime.
 - It has no `CLAUDE.md`: wherever your instructions mention `CLAUDE.md`, they mean the rules below.
 - Its "Tech stack" is defined by its `kind: constraint` requirements, and then by the build files of \
 the code already written.
-- Never read the software of the SoftwareFactory repository (its code, tests, build and container \
-files, requirements): this product is built from its own requirements alone.
 """
 
 

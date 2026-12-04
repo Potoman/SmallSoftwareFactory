@@ -13,7 +13,7 @@ You are given the path of a file that describes the change to make, and you are 
 
 - `scripts/`
 - `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`
-- `CLAUDE.md`, except its "Tech stack" section, which describes the software
+- `CLAUDE.md`
 - `requirements/_TEMPLATE.md`
 
 Everything else is not yours: the requirements (`requirements/REQ-*.md`) belong to the user, the software (code, tests, build and container files) is changed only by the requirement pipelines, and `docs/` is the documentation agent's job.

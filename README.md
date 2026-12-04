@@ -18,7 +18,8 @@ asks you before anything reaches `master`.
 
 ## The product repository
 
-The factory builds the software in a **product repository**, separate from the factory:
+The factory builds the software in a **product repository**, separate from the factory. Every
+command except `factory` and `doc` needs one:
 
 ```bash
 echo '{"product": "../MyProduct"}' > .factory/config.json   # local, ignored by git
@@ -28,9 +29,6 @@ echo '{"product": "../MyProduct"}' > .factory/config.json   # local, ignored by 
 The product repository holds only its requirements (`requirements/REQ-*.md`) and the software the
 agents write for them. The factory's rules, agents, reports and saved state stay in this repository
 (`.factory/products/<product>/`).
-
-Without `.factory/config.json`, the product is this repository itself. It still holds the Rust
-software built with the first version of the factory (`src/`, `tests/`, `requirements/`).
 
 ## Pipeline of `/req-new`
 
@@ -122,5 +120,5 @@ validation.
 | `.claude/skills/` | `/req-new`, `/req-update`, `/update-software-factory` |
 | `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git and container helpers) |
 | `docs/factory-pipeline.*` | the full pipeline diagram, kept up to date by `factory-doc` |
-| `requirements/_TEMPLATE.md` | the requirement template |
+| `requirements/_TEMPLATE.md` | the requirement template (the requirements themselves live in the product) |
 | `.factory/` | local only: config, reports, saved pauses, Python environment |

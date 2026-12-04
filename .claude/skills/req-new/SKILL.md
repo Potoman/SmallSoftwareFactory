@@ -8,7 +8,7 @@ Need expressed by the user: $ARGUMENTS
 
 If the need is a change to an already merged requirement (modify, relax, extend or fix it), do not write a new requirement: use the `req-update` skill instead.
 
-**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute), or this repository itself when that file or key is missing. Below, `<product>` is that folder: run every git command in it (`git -C <product> …`). When it is another repository, never read the software or the requirements of this one, and write nothing in the product but the requirement. `<state>` is the product's runtime folder, in this repository: `.factory/products/<product folder name>` for another repository, `.factory` for this one.
+**Product repository.** The requirement belongs to the product repository: the `product` path of `.factory/config.json` (relative to the root of this repository, or absolute). If that file or key is missing, or names this repository, stop and tell the user to configure a product repository (`{"product": "../MyProduct"}`, then `./scripts/factory.sh init`). Below, `<product>` is that folder: run every git command in it (`git -C <product> …`), and write nothing in it but the requirement. `<state>` is the product's runtime folder, in this repository: `.factory/products/<product folder name>`.
 
 1. **Find the next free ID** in the product. Take the highest `REQ-NNN` number used among:
    - the files on master: `git -C <product> ls-tree --name-only master requirements/`;

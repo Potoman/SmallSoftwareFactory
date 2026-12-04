@@ -1,6 +1,6 @@
 # SoftwareFactory
 
-This repository is built by a chain of agents, from the requirements written in `requirements/`.
+SoftwareFactory builds a software, in a product repository of its own, with a chain of agents, from the requirements written in the product's `requirements/`. This repository holds only the factory.
 
 ## Process
 
@@ -32,7 +32,7 @@ requirements/REQ-xxx-*.md (new, not committed)
  6. regression-tester  → retests ALL requirements present on master
 ```
 
-A human validates every tested branch before it is merged, wherever it comes from (`run`, `update`, `test`, `watch`). The paused pipeline is kept by a LangGraph checkpointer in `.factory/checkpoints.sqlite` (`.factory/products/<name>/checkpoints.sqlite` for a separate product), so the command that started it can end and `approve` or `reject` resumes it later. A rejection does not use the `--max-attempts` budget, which counts the automatic fixes after a failed test. `watch` does not wait: it goes on with the other branches.
+A human validates every tested branch before it is merged, wherever it comes from (`run`, `update`, `test`, `watch`). The paused pipeline is kept by a LangGraph checkpointer in `.factory/products/<name>/checkpoints.sqlite`, so the command that started it can end and `approve` or `reject` resumes it later. A rejection does not use the `--max-attempts` budget, which counts the automatic fixes after a failed test. `watch` does not wait: it goes on with the other branches.
 
 A merged requirement is changed through the same chain: `/req-update` edits `requirements/<ID>-*.md` in place (uncommitted), then `factory.sh update <file>` checks the new version against the other requirements, has the implementer take it to a branch `<ID>-update-<summary>` and adapt the code, tests, merges and runs the regression.
 
@@ -50,18 +50,17 @@ Orchestration is done by a LangGraph graph in `scripts/softwarefactory/` (Python
 
 ## Product repository
 
-The software is built in the **product repository**. By default it is this repository. A local `.factory/config.json` (ignored by git) may name another one: `{"product": "../SmallSoftwareFactory-test"}`, a path relative to the root of this repository, or absolute. `factory.sh` prints the product repository it works on when it starts.
+The software is built in the **product repository**, separate from this one and named by a local `.factory/config.json` (ignored by git): `{"product": "../SmallSoftwareFactory-test"}`, a path relative to the root of this repository, or absolute. Every command except `factory` and `doc` refuses to start without it, or when it names this repository. `factory.sh` prints the product repository it works on when it starts.
 
-With a separate product repository:
+In the product repository:
 
 - The product holds only its requirements, in `requirements/`, and the software the agents write for them. Nothing that comes from the factory is written or committed in it: no `CLAUDE.md`, no `requirements/_TEMPLATE.md`, no `.gitignore` or `.gitattributes` for the factory, no runtime state.
 - Every requirement pipeline (`check`, `run`, `update`, `test`, `approve`, `reject`, `regress`, `watch`) work on the product: its `requirements/`, its `master`, its `REQ-*` branches, candidates, merges and regression. Requirement paths given to `factory.sh` are relative to the product. `/req-new` and `/req-update` take the template from `requirements/_TEMPLATE.md` of this repository, write in the product's `requirements/` (created if missing) and take the next free ID from the product.
-- The agents work inside the product. The orchestrator gives them on the command line, on each call, their definition from `.claude/agents/` and `.claude/settings.json` of this repository, followed by the factory rules that apply to the product: the sections "Environment", "Containers", "Requirement kinds", "Conventions" and "Rules for all agents" of this file (listed in `scripts/softwarefactory/product.py`) and the requirement template. The "Tech stack" of this file does not apply to it.
+- The agents work inside the product. The orchestrator gives them on the command line, on each call, their definition from `.claude/agents/` and `.claude/settings.json` of this repository, followed by the factory rules that apply to the product: the sections "Environment", "Containers", "Requirement kinds", "Conventions" and "Rules for all agents" of this file (listed in `scripts/softwarefactory/product.py`) and the requirement template.
 - The product has no `CLAUDE.md`, and the agents never write one in it. Its tech stack is defined by its `kind: constraint` requirements: the first feature that sets up the stack follows them.
 - Its runtime state (reports, tested-branch log, saved pauses) is in this repository, in `.factory/products/<product folder name>/`, and its temporary worktrees in a folder of their own outside both repositories. F1 to F3 still change this repository, and their reports stay in its `.factory/reports/`.
-- The agents working on the product never read the software of this repository (`src/`, `tests/`, `Dockerfile`, Cargo files, `requirements/`): the point is to see whether the product's requirements alone are enough to build it.
 
-`factory.sh init` creates the configured product repository: `git init` on `master` and one empty initial commit, nothing else. It accepts a folder that does not exist, an empty folder, or a git repository without any commit (refused otherwise, and when no separate product is configured).
+`factory.sh init` creates the configured product repository: `git init` on `master` and one empty initial commit, nothing else. It accepts a folder that does not exist, an empty folder, or a git repository without any commit (refused otherwise).
 
 ## Environment
 
@@ -75,7 +74,7 @@ Agents never install anything on the host: every tool the project needs (compile
 
 - **One-shot containers.** Always `docker run --rm`, in the foreground: the container is removed as soon as its command ends. Never keep one alive or reuse it: no `-d`, no `docker start`, `docker exec`, `docker attach` or `docker commit`. To run several commands, chain them in one `docker run … sh -c '…'`.
 - **The code is mounted, never copied into an image**, for all the agents' work (build, tests, lock files):
-  `docker run --rm -v "$PWD":/src -w /src --user "$(id -u):$(id -g)" -e CARGO_HOME=/src/target/cargo-home <toolchain-image> sh -c '…'`.
+  `docker run --rm -v "$PWD":/src -w /src --user "$(id -u):$(id -g)" <toolchain-image> sh -c '…'`.
   Running as your own user keeps the generated files owned by you. Tool caches stay in a folder of the repository that git ignores.
 - **Toolchain image** (the tools only, no code):
   - If the `Dockerfile` has a stage named `toolchain`, the image is that stage, tagged `sf-toolchain:<hash>` where `<hash>` is `sha256sum Dockerfile | cut -c1-12`. Build it only if it does not exist yet (`docker image inspect` fails): `docker build --target toolchain --label sf.factory=1 -t sf-toolchain:<hash> .`. Every agent and branch with the same `Dockerfile` reuses it.
@@ -104,21 +103,8 @@ A requirement that mixes both is rejected and must be split.
 - **Branch**: `<ID>-<short-title-in-kebab-case>`, e.g. `REQ-001-email-login`. Only `[a-z0-9-]` after the ID. Factory changes use `factory-<summary>`.
 - **Tests**: every requirement is covered by automated tests whenever possible. Their name contains the lowercase ID (e.g. `tests/req_001_*.py`, `req-001.test.ts`).
 - **Main branch**: `master`.
-- **Reports**: agent reports go to `.factory/reports/` of the factory repository (`.factory/products/<product folder name>/reports/` for a separate product). This folder is ignored by git.
+- **Reports**: agent reports go to `.factory/products/<product folder name>/reports/` of the factory repository (`.factory/reports/` for the factory changes). This folder is ignored by git.
 - **Language**: everything in the repository (code, comments, requirements, commit messages, reports) is written in English.
-
-## Tech stack
-
-> Defined by the `kind: constraint` requirements merged on `master`: read them first. If none defines the stack, the first implemented feature picks it and describes it here, together with the command that runs the whole test suite.
-
-- Language: Rust (stable toolchain, edition 2021 or newer), Cargo project at the repository root (REQ-001). Application code lives in `src/`, integration tests in `tests/`.
-- Toolchain install: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y`
-- Test command (whole suite): `cargo test`
-- The build must produce no compiler warnings; `target/` is ignored by git.
-- Containerized build (REQ-002): multi-stage `Dockerfile` + `.dockerignore` at the root (context = root); the host only needs Docker or Podman.
-  - Tests in a container: `docker build --target test .` (runs `cargo test --locked`, fails on a failing test or a warning).
-  - Runtime image: `docker build -t <name> .` (pinned minimal base, non-root user, binary copied to `/usr/local/bin/app` = `ENTRYPOINT`; the package must produce exactly one binary).
-  - Base images are pinned to explicit tags (never `latest`); `Cargo.lock` is committed.
 
 ## Rules for all agents
 
