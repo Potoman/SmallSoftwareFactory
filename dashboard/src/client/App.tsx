@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import type { Board, Card, CardState, Column } from "../shared/board.ts";
+import { ChangeList, DiffDialog } from "./Changes.tsx";
 
 const REFRESH_MS = 2000;
+
+type OpenDiff = (branch: string, path: string) => void;
 
 export function App() {
   const [board, setBoard] = useState<Board>();
   const [offline, setOffline] = useState(false);
+  const [diff, setDiff] = useState<{ branch: string; path: string }>();
+  const openDiff: OpenDiff = (branch, path) => setDiff({ branch, path });
 
   useEffect(() => {
     let closed = false;
@@ -51,15 +56,16 @@ export function App() {
       {board && (
         <main className="board">
           {board.columns.map((column) => (
-            <ColumnView key={column.id} column={column} now={now} />
+            <ColumnView key={column.id} column={column} now={now} openDiff={openDiff} />
           ))}
         </main>
       )}
+      {diff && <DiffDialog key={`${diff.branch}/${diff.path}`} {...diff} onClose={() => setDiff(undefined)} />}
     </div>
   );
 }
 
-function ColumnView({ column, now }: { column: Column; now: number }) {
+function ColumnView({ column, now, openDiff }: { column: Column; now: number; openDiff: OpenDiff }) {
   const heading = `column-${column.id}`;
   return (
     <section className={`column ${column.id}`} aria-labelledby={heading}>
@@ -70,7 +76,9 @@ function ColumnView({ column, now }: { column: Column; now: number }) {
       </h2>
       <div className="cards">
         {column.cards.length ? (
-          column.cards.map((card) => <CardView key={card.id} card={card} merged={column.id === "done"} now={now} />)
+          column.cards.map((card) => (
+            <CardView key={card.id} card={card} merged={column.id === "done"} now={now} openDiff={openDiff} />
+          ))
         ) : (
           <p className="empty">Nothing here</p>
         )}
@@ -79,7 +87,8 @@ function ColumnView({ column, now }: { column: Column; now: number }) {
   );
 }
 
-function CardView({ card, merged, now }: { card: Card; merged: boolean; now: number }) {
+function CardView({ card, merged, now, openDiff }: { card: Card; merged: boolean; now: number; openDiff: OpenDiff }) {
+  const { branch, changes } = card;
   return (
     <article className={`card ${card.state}`}>
       <div className="card-top">
@@ -112,6 +121,7 @@ function CardView({ card, merged, now }: { card: Card; merged: boolean; now: num
           )}
         </p>
       )}
+      {branch && changes && <ChangeList changes={changes} onOpen={(path) => openDiff(branch, path)} />}
       {card.description && (
         <details>
           <summary>Description</summary>

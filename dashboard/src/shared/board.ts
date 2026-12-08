@@ -23,6 +23,29 @@ export interface Card {
   attempt?: string;
   /** file name of its last report */
   report?: string;
+  /** what its branch changes, while it waits for your approval */
+  changes?: Changes;
+}
+
+export interface FileChange {
+  path: string;
+  /** the former path of a renamed or copied file */
+  from?: string;
+  status: "added" | "modified" | "deleted" | "renamed" | "copied" | "type changed";
+  /** lines added and removed, none for a binary file */
+  added?: number;
+  removed?: number;
+}
+
+export interface Changes {
+  files: FileChange[];
+  added: number;
+  removed: number;
+}
+
+/** A file of `git diff master...<branch>`, with its patch. */
+export interface FileDiff extends FileChange {
+  patch: string;
 }
 
 export interface Column {

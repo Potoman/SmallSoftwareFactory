@@ -116,6 +116,10 @@ A card shows what happens to the requirement and for how long, its branch, the a
 test and a link to its last report. A pipeline that stopped, because it failed or was killed, leaves its
 card in the column where it stopped, marked in red.
 
+A card waiting for your approval also lists the files its branch changes, with the lines added and
+removed, as `git diff --stat` does. A click on a file opens the whole diff of the branch at that file:
+`git diff master...<branch>`, the diff Claude Code shows you before asking whether to merge.
+
 The dashboard (`dashboard/`) is written in TypeScript: a Node server, with no dependency, and a React
 page built by Vite. It runs in a container: it reads the product's git repository and the factory's
 state, both mounted read-only, and changes nothing. The orchestrator records the stage of each

@@ -47,9 +47,15 @@ const server = createServer(async (request, response) => {
       send(response, 405, "text/plain; charset=utf-8", "Method not allowed");
       return;
     }
-    const { pathname } = new URL(request.url ?? "/", "http://localhost");
+    const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
     if (pathname === "/api/board") {
       send(response, 200, "application/json", JSON.stringify(await board.read()));
+      return;
+    }
+    if (pathname === "/api/diff") {
+      const files = await board.diff(searchParams.get("branch") ?? "");
+      if (files) send(response, 200, "application/json", JSON.stringify(files));
+      else send(response, 404, "text/plain; charset=utf-8", "No such branch");
       return;
     }
     const report = /^\/reports\/([\w.-]+\.md)$/.exec(pathname);

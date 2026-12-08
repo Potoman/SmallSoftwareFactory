@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Board, Card, CardState, Column, ColumnId } from "../shared/board.ts";
+import type { Board, Card, CardState, Column, ColumnId, FileDiff } from "../shared/board.ts";
+import { changes, diff } from "./diff.ts";
 import { git, gitOrEmpty } from "./git.ts";
 
 type Stage = "check" | "implement" | "test" | "validate" | "fix" | "merge" | "regression";
@@ -38,6 +39,7 @@ interface Placement {
 
 const MAIN_BRANCH = "master";
 const REQUIREMENT_FILE = /^requirements\/(REQ-\d{3})-[^/]+\.md$/;
+const BRANCH = /^REQ-\d{3}-[a-z0-9]+(-[a-z0-9]+)*$/;
 /** A running pipeline silent for longer than this was killed before it could record its end. */
 const HEARTBEAT_TIMEOUT_MS = 90_000;
 
@@ -155,6 +157,7 @@ export class BoardReader {
         since: placement.since,
         attempt,
         report: status?.report,
+        changes: placement.state === "waiting" && branch ? await changes(this.product, MAIN_BRANCH, branch) : undefined,
       });
     }
     return {
@@ -166,6 +169,14 @@ export class BoardReader {
           .sort((a, b) => (column.id === "done" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id))),
       })),
     };
+  }
+
+  /** The diff of a REQ-* branch of the product, file by file. */
+  async diff(branch: string): Promise<FileDiff[] | undefined> {
+    if (!BRANCH.test(branch) || !(await gitOrEmpty(this.product, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`))) {
+      return undefined;
+    }
+    return diff(this.product, MAIN_BRANCH, branch);
   }
 
   /** The requirement files of a commit, by ID: their blob. */
