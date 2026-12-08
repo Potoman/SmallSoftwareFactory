@@ -7,10 +7,11 @@ from datetime import datetime
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from . import board, dashboard
 from .console import FactoryError, error, info, ko, ok, step
 from .containers import cleanup_images
 from .gitops import (
-    assert_main_ready, branch_exists, git, git_ok, pending_branches,
+    assert_main_ready, branch_exists, git, git_ok, pending_branches, req_id,
 )
 from .graph import build_graph, recursion_limit
 from .settings import (
@@ -34,6 +35,8 @@ Commands:
   regress                                 retest every merged requirement on master
   watch                                   poll for new/updated REQ-* branches and test them
                                           (a tested branch then waits for approve or reject)
+  dashboard [stop]                        start (or stop) the dashboard of the product: a board
+                                          of its requirements on http://localhost:8085
 
 The product repository is the git repository the command is started from (a fresh git init is
 enough). Requirement paths are relative to it. Runtime state: ~/.local/state/softwarefactory/.
@@ -42,13 +45,15 @@ Options:
   --max-attempts N       test attempts per branch, 1 = no automatic fix (default 3)
   --interval SECONDS     polling interval for "watch" (default 30)
   --permission-mode M    Claude Code permission mode for the agents (default auto)
+  --port N               port of the dashboard on localhost (default 8085)
 
 Do not run "run" and "watch" at the same time: both would test the same branch.
 
 Exit codes: 0 done, 1 pipeline stopped, 2 usage or environment error,
             3 waiting for human validation (then run "approve" or "reject")."""
 
-OPTIONS = {"--max-attempts": "max_attempts", "--interval": "interval", "--permission-mode": "permission_mode"}
+OPTIONS = {"--max-attempts": "max_attempts", "--interval": "interval", "--permission-mode": "permission_mode",
+           "--port": "port"}
 DONE, FAILED, WAITING = "done", "failed", "waiting"
 EXIT_WAITING = 3
 
@@ -59,7 +64,7 @@ class UsageError(Exception):
 
 def parse_args(args: list[str]) -> dict:
     parsed = {"command": "", "target": "", "comment": "", "max_attempts": "3", "interval": "30",
-              "permission_mode": "auto"}
+              "permission_mode": "auto", "port": str(dashboard.DEFAULT_PORT)}
     while args:
         arg = args.pop(0)
         if arg in ("-h", "--help"):
@@ -79,10 +84,12 @@ def parse_args(args: list[str]) -> dict:
             parsed["comment"] = arg
         else:
             raise UsageError
-    for name, option in (("max_attempts", "--max-attempts"), ("interval", "--interval")):
+    for name, option in (("max_attempts", "--max-attempts"), ("interval", "--interval"), ("port", "--port")):
         if not parsed[name].isdigit() or int(parsed[name]) < 1:
             raise FactoryError(f"{option} must be a positive integer.")
         parsed[name] = int(parsed[name])
+    if parsed["port"] > 65535:
+        raise FactoryError("--port must be at most 65535.")
     return parsed
 
 
@@ -169,15 +176,23 @@ def threads_by_branch(app, saver) -> dict[str, str]:
     return threads
 
 
-def invoke(app, saver, graph_input, config: dict) -> str:
+def invoke(app, saver, graph_input, config: dict, rid: str | None) -> str:
+    """Runs or resumes the pipeline of the requirement rid (None for regress). Its thread is deleted
+    as soon as it ends, so its outcome is read from the values the run returns."""
+    if rid:
+        board.begin(rid)
+    result = FAILED
     try:
-        app.invoke(graph_input, config)
+        values = app.invoke(graph_input, config)
+        if is_waiting(app, config):
+            result = WAITING
+        elif not values.get("failed"):
+            result = DONE
     finally:
-        if not is_waiting(app, config):
+        if result != WAITING:
             saver.delete_thread(config["configurable"]["thread_id"])
-    if is_waiting(app, config):
-        return WAITING
-    return FAILED if app.get_state(config).values.get("failed") else DONE
+        board.end(result)
+    return result
 
 
 def start(app, saver, state: dict) -> str:
@@ -185,7 +200,8 @@ def start(app, saver, state: dict) -> str:
     if branch and branch in threads_by_branch(app, saver):
         raise FactoryError(f"A pipeline is already in progress or waiting for human validation on {branch}.")
     config = thread_config(f"{state['command']}-{datetime.now():%Y%m%d-%H%M%S-%f}", state["max_attempts"])
-    return invoke(app, saver, state, config)
+    subject = branch or state["target"]
+    return invoke(app, saver, state, config, req_id(subject) if subject else None)
 
 
 def decide(app, saver, opts: dict) -> str:
@@ -196,7 +212,7 @@ def decide(app, saver, opts: dict) -> str:
         raise FactoryError(f"No pipeline is waiting for human validation of {branch}.")
     max_attempts = app.get_state(thread_config(thread_id)).values["max_attempts"]
     answer = {"decision": opts["command"], "comment": opts["comment"]}
-    return invoke(app, saver, Command(resume=answer), thread_config(thread_id, max_attempts))
+    return invoke(app, saver, Command(resume=answer), thread_config(thread_id, max_attempts), req_id(branch))
 
 
 def watch(app, saver, opts: dict) -> None:
@@ -212,11 +228,25 @@ def watch(app, saver, opts: dict) -> None:
         time.sleep(opts["interval"])
 
 
+def run_dashboard(opts: dict) -> None:
+    if opts["target"] not in ("", "stop") or opts["comment"]:
+        raise UsageError
+    if opts["target"] == "stop":
+        dashboard.stop(opts["port"])
+    elif PRODUCT == ROOT:
+        raise FactoryError("This is the factory's own repository: start the dashboard from a product repository.")
+    else:
+        dashboard.start(opts["port"])
+
+
 def main(argv: list[str]) -> int:
     os.chdir(ROOT)
     try:
         opts = parse_args(list(argv))
         info(f"Product repository: {PRODUCT}")
+        if opts["command"] == "dashboard":
+            run_dashboard(opts)
+            return 0
         check_environment()
         state = initial_state(opts)
         with SqliteSaver.from_conn_string(str(CHECKPOINTS_FILE)) as saver:

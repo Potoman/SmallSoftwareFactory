@@ -16,6 +16,7 @@ PRODUCT_ID = f"{PRODUCT.name}-{hashlib.sha256(str(PRODUCT).encode()).hexdigest()
 # its requirements and its software): the runtime state of each product has a folder of its own.
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "softwarefactory" / PRODUCT_ID
 REPORT_DIR = STATE_DIR / "reports"
+BOARD_DIR = STATE_DIR / "board"
 TESTED_FILE = STATE_DIR / "tested.txt"
 CHECKPOINTS_FILE = STATE_DIR / "checkpoints.sqlite"
 WORKTREE_ROOT = Path(os.environ.get("TMPDIR", "/tmp")) / "softwarefactory-worktrees" / PRODUCT_ID

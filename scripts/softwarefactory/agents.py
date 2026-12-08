@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import board
 from .console import FactoryError, info
 from .gitops import assert_main_ready, sha_of
 from .product import product_rules
@@ -25,6 +26,7 @@ class AgentResult:
 def save_report(name: str, text: str) -> str:
     path = REPORT_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{name}.md"
     path.write_text(text + "\n")
+    board.report(path)
     return str(path)
 
 

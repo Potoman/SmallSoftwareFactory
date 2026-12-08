@@ -39,7 +39,8 @@ claude
 
 The product repository holds only its requirements (`requirements/REQ-*.md`) and the software the
 agents write for them: no file of the factory. The factory creates its initial commit if it has
-none. Reports and saved pauses go to `~/.local/state/softwarefactory/<project>-<hash>/`.
+none. Reports, saved pauses and where each requirement stands go to
+`~/.local/state/softwarefactory/<project>-<hash>/`.
 
 ## Pipeline of `/sf:req-new`
 
@@ -93,6 +94,33 @@ flowchart TD
 `/sf:req-update <ID> <change>` follows the same chain for a requirement already merged: it edits the file
 in place, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
 
+## Dashboard
+
+```
+/sf:dashboard
+```
+
+serves a board of the product's requirements on <http://localhost:8085> (another port:
+`/sf:dashboard --port 8090`). It refreshes by itself, and keeps running after the Claude Code session
+until `/sf:dashboard stop`. Each requirement is a card in the column of its stage:
+
+| Column | The requirement… |
+|---|---|
+| Todo | is written, and no pipeline runs on it |
+| In progress | is checked by the `req-checker`, or implemented or fixed by the `implementer` |
+| In review (by the agents) | is tested by the `branch-tester`, or by the `regression-tester` once merged |
+| Waiting for approval (by you) | passed its test and waits for your validation |
+| Done | is merged into `master` |
+
+A card shows what happens to the requirement and for how long, its branch, the attempt of the candidate
+test and a link to its last report. A pipeline that stopped, because it failed or was killed, leaves its
+card in the column where it stopped, marked in red.
+
+The dashboard (`dashboard/`) is written in TypeScript: a Node server, with no dependency, and a React
+page built by Vite. It runs in a container: it reads the product's git repository and the factory's
+state, both mounted read-only, and changes nothing. The orchestrator records the stage of each
+requirement in that state, in `board/`.
+
 ## Changing the factory
 
 Open Claude Code in this repository and ask for the change. It is made on a branch `factory-…`,
@@ -126,6 +154,7 @@ repository (`--help` for the details):
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline |
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
+| `dashboard [stop]` | start (or stop) the dashboard on <http://localhost:8085> (`--port N` for another port) |
 
 Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error, `3` waiting for your
 validation.
@@ -135,11 +164,12 @@ validation.
 | Path | Content |
 |---|---|
 | `.claude-plugin/` | the plugin manifest (`sf`) and its marketplace (`softwarefactory`) |
-| `skills/` | `/sf:req-new`, `/sf:req-update` |
+| `skills/` | `/sf:req-new`, `/sf:req-update`, `/sf:dashboard` |
 | `.claude/agents/` | the agents run by the orchestrator: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
 | `rules.md` | the rules every agent follows |
 | `CLAUDE.md` | how to develop the factory itself |
 | `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git and container helpers) |
+| `dashboard/` | the dashboard (TypeScript: Node server, React page, its container image) |
 | `docs/factory-pipeline.*` | the full pipeline diagram |
 | `requirements/_TEMPLATE.md` | the requirement template (the requirements themselves live in the product) |
 | `test/` | local only: a product repository to try the factory |

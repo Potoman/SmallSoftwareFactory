@@ -16,6 +16,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from . import board
 from .agents import run_agent, run_on_main, save_report
 from .console import FactoryError, info, ko, ok, step
 from .gitops import (
@@ -54,6 +55,7 @@ def check(state: State) -> State:
     """The checker also decides the kind of the requirement (the author never does)."""
     file = state["target"]
     rid = req_id(file)
+    board.enter("check", state)
     if state["command"] == "update":
         step(f"1. Consistency check and classification of the update: {file}")
         prompt = (f"Mode: update. New version to check: {file} (uncommitted change in the main checkout). "
@@ -76,6 +78,7 @@ def implement(state: State) -> State:
     file, kind = state["target"], state["kind"]
     rid = req_id(file)
     allowed = None
+    board.enter("implement", state)
     if state["command"] == "update":
         step(f"2. Implementation of the update ({kind}): {rid}")
         prompt = (f"Mode: update. Requirement updated in place: {file} (its uncommitted change is the new "
@@ -109,6 +112,7 @@ def branch_test(state: State) -> State:
     """Builds the candidate merge commit in a temporary worktree and has the branch-tester test
     exactly that commit."""
     branch = state["branch"]
+    board.enter("test", state)
     step(f"3. Candidate merge test: {MAIN_BRANCH} + {branch}")
     branch_sha = sha_of(branch)
     if not branch_sha:
@@ -155,6 +159,7 @@ def validate(state: State) -> State:
     if state.get("approved") == state["tested"]:
         ok(f"{branch} was already approved and did not change since: no new validation.")
         return {"verdict": "APPROVED"}
+    board.enter("validate", state)
     step(f"4. Human validation: {branch}")
     info(f"   branch: {branch}\n   candidate commit: {candidate}\n   test report: {report}\n"
          f"   approve: scripts/factory.sh approve {branch}\n"
@@ -174,6 +179,7 @@ def validate(state: State) -> State:
 
 def fix(state: State) -> State:
     branch = state["branch"]
+    board.enter("fix", state)
     if state["test_verdict"] == "CONFLICT":
         step(f"2bis. Conflict resolution: {branch}")
         prompt = (f"Mode: conflict. Branch: {branch}. Merging it into {MAIN_BRANCH} conflicts. "
@@ -196,6 +202,7 @@ def merge(state: State) -> State:
     """Moves master to the tested candidate with --ff-only. Not merged when master moved since the
     candidate was built: the candidate is stale, rebuilt and retested (not a failed attempt)."""
     branch, candidate = state["branch"], state["candidate"]
+    board.enter("merge", state)
     step(f"5. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
     assert_main_ready()
     merged = git_ok("merge", "--ff-only", candidate)
@@ -212,6 +219,7 @@ def merge(state: State) -> State:
 
 
 def regression(state: State) -> State:
+    board.enter("regression", state)
     step(f"6. Regression on {MAIN_BRANCH}")
     merged = [f for f in git_out("ls-tree", "--name-only", MAIN_BRANCH, "requirements/").splitlines()
               if Path(f).name.startswith("REQ-")]

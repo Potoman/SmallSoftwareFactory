@@ -7,3 +7,7 @@
 # Personal Claude Code settings
 .claude/settings.local.json
 CLAUDE.local.md
+
+# Dashboard dependencies and build, when built outside its image
+/dashboard/node_modules/
+/dashboard/dist/
