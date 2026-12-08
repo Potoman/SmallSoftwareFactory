@@ -87,6 +87,8 @@ flowchart TD
    - yes: the branch is approved (`factory.sh approve <branch>`);
    - no, with a comment saying what to change (`factory.sh reject <branch> "<comment>"`). The
      implementer applies it, the branch is tested again and comes back to you.
+
+   You can answer on the [dashboard](#dashboard) as well.
 6. **Merge.** `master` is fast-forwarded to the exact commit that was tested. If `master` moved in the
    meantime, a new candidate is built and tested.
 7. **Regression** (`regression-tester`). Every requirement on `master` is retested.
@@ -120,10 +122,24 @@ A card waiting for your approval also lists the files its branch changes, with t
 removed, as `git diff --stat` does. A click on a file opens the whole diff of the branch at that file:
 `git diff master...<branch>`, the diff Claude Code shows you before asking whether to merge.
 
+Below the files, you answer the validation:
+
+- **Approve**, then **Merge** to confirm: the branch is merged and the regression tests run, as with
+  `factory.sh approve <branch>`;
+- or write your remarks and **Send back with remarks** (Ctrl+Enter): the implementer takes them up on
+  the branch, which is tested again and comes back to you, as with `factory.sh reject <branch>
+  "<remarks>"`. Any language will do: the implementer still writes the branch in English.
+
+The card then follows the pipeline across the board. If the factory refuses your decision, because the
+branch no longer waits for it, the card says why.
+
 The dashboard (`dashboard/`) is written in TypeScript: a Node server, with no dependency, and a React
 page built by Vite. It runs in a container: it reads the product's git repository and the factory's
-state, both mounted read-only, and changes nothing. The orchestrator records the stage of each
-requirement in that state, in `board/`.
+state, both mounted read-only. The orchestrator records the stage of each requirement in that state,
+in `board/`. The only thing the dashboard writes is your decisions, in `decisions/`: a process of the
+factory on your machine, started with the dashboard, applies them with the agents, as `approve` and
+`reject` would. It ends with the dashboard, once the decision it applies, if any, is applied; its log is
+`decisions.log` in the state folder.
 
 ## Changing the factory
 
@@ -159,6 +175,9 @@ repository (`--help` for the details):
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
 | `dashboard [stop]` | start (or stop) the dashboard on <http://localhost:8085> (`--port N` for another port) |
+
+The pipelines of a product run one at a time, since they work in its checkout: a command started while
+another one runs waits for it to end.
 
 Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error, `3` waiting for your
 validation.

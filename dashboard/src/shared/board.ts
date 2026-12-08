@@ -25,6 +25,26 @@ export interface Card {
   report?: string;
   /** what its branch changes, while it waits for your approval */
   changes?: Changes;
+  /** the decision you took on the board for its branch, until it is applied */
+  decision?: CardDecision;
+  /** why the factory refused the last decision you took on it, while it still waits for your approval */
+  refused?: string;
+}
+
+export type DecisionKind = "approve" | "reject";
+
+export interface CardDecision {
+  decision: DecisionKind;
+  /** pending: the factory has not taken it yet. applying: its pipeline runs. */
+  state: "pending" | "applying";
+}
+
+/** What the page posts to /api/decision. */
+export interface DecisionRequest {
+  branch: string;
+  decision: DecisionKind;
+  /** what the implementer has to change: required to reject */
+  comment: string;
 }
 
 export interface FileChange {
@@ -58,4 +78,7 @@ export interface Column {
 export interface Board {
   product: string;
   columns: Column[];
+  /** the factory applies the decisions taken on the board: a process of the host, started with the
+   * dashboard, runs them */
+  decide: boolean;
 }

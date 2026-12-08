@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Board, Card, CardState, Column, ColumnId, FileDiff } from "../shared/board.ts";
+import type { Board, Card, CardState, Column, ColumnId, DecisionKind, FileDiff } from "../shared/board.ts";
+import { Decisions } from "./decisions.ts";
 import { changes, diff } from "./diff.ts";
 import { git, gitOrEmpty } from "./git.ts";
 
@@ -42,6 +43,7 @@ const REQUIREMENT_FILE = /^requirements\/(REQ-\d{3})-[^/]+\.md$/;
 const BRANCH = /^REQ-\d{3}-[a-z0-9]+(-[a-z0-9]+)*$/;
 /** A running pipeline silent for longer than this was killed before it could record its end. */
 const HEARTBEAT_TIMEOUT_MS = 90_000;
+const MAX_COMMENT_LENGTH = 20_000;
 
 const COLUMNS: Omit<Column, "cards">[] = [
   { id: "todo", title: "Todo" },
@@ -114,21 +116,24 @@ export class BoardReader {
   private readonly product: string;
   private readonly stateDir: string;
   private readonly productName: string;
+  private readonly decisions: Decisions;
 
   constructor(product: string, stateDir: string, productName: string) {
     this.product = product;
     this.stateDir = stateDir;
     this.productName = productName;
+    this.decisions = new Decisions(join(stateDir, "decisions"));
   }
 
   async read(): Promise<Board> {
-    const [merged, changed, branches, statuses] = await Promise.all([
+    const now = Date.now();
+    const [merged, changed, branches, statuses, decisions] = await Promise.all([
       this.requirementBlobs(MAIN_BRANCH),
       this.changedRequirements(),
       this.unmergedBranches(),
       this.statuses(),
+      this.decisions.read(now),
     ]);
-    const now = Date.now();
     const cards = new Map<ColumnId, Card[]>(COLUMNS.map((column) => [column.id, []]));
     const ids = new Set([...merged.keys(), ...changed.keys(), ...branches.keys()]);
     for (const id of ids) {
@@ -145,6 +150,8 @@ export class BoardReader {
         status && (status.stage === "test" || status.stage === "fix") && status.max_attempts
           ? `${status.attempt}/${status.max_attempts}`
           : undefined;
+      const waiting = placement.state === "waiting" && branch !== undefined;
+      const refusal = branch ? decisions.refused.get(branch) : undefined;
       cards.get(placement.column)!.push({
         id,
         title: requirement?.title || branch || id,
@@ -157,11 +164,16 @@ export class BoardReader {
         since: placement.since,
         attempt,
         report: status?.report,
-        changes: placement.state === "waiting" && branch ? await changes(this.product, MAIN_BRANCH, branch) : undefined,
+        changes: waiting ? await changes(this.product, MAIN_BRANCH, branch) : undefined,
+        decision: branch ? decisions.taken.get(branch) : undefined,
+        // a refusal older than the wait is about a former wait of the branch
+        refused:
+          waiting && refusal && Date.parse(refusal.at) >= Date.parse(placement.since ?? "") ? refusal.message : undefined,
       });
     }
     return {
       product: this.productName,
+      decide: decisions.runner,
       columns: COLUMNS.map((column) => ({
         ...column,
         cards: cards
@@ -169,6 +181,28 @@ export class BoardReader {
           .sort((a, b) => (column.id === "done" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id))),
       })),
     };
+  }
+
+  /** Records your decision on a branch waiting for your approval, for the factory to apply it. Returns
+   * why it is not recorded, if it is not. */
+  async decide(branch: string, decision: DecisionKind, comment: string): Promise<string | undefined> {
+    comment = comment.trim();
+    if (decision === "reject" && !comment) return "Write what the implementer has to change.";
+    if (comment.length > MAX_COMMENT_LENGTH) return `Your remarks are longer than ${MAX_COMMENT_LENGTH} characters.`;
+    const board = await this.read();
+    if (!board.decide) {
+      return "The factory does not take decisions from the board right now: start the dashboard again (/sf:dashboard).";
+    }
+    const card = board.columns.flatMap((column) => column.cards).find((card) => card.branch === branch);
+    if (!card || card.state !== "waiting") return `${branch} is not waiting for your approval.`;
+    if (card.decision) return `Your decision on ${branch} is being applied already.`;
+    try {
+      await this.decisions.record(branch, decision, decision === "reject" ? comment : "");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return `Your decision on ${branch} is being applied already.`;
+      throw error;
+    }
+    return undefined;
   }
 
   /** The diff of a REQ-* branch of the product, file by file. */

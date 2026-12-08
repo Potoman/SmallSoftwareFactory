@@ -1,21 +1,41 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Board, Card, CardState, Column } from "../shared/board.ts";
 import { ChangeList, DiffDialog } from "./Changes.tsx";
+import { DecisionForm } from "./Decision.tsx";
 
 const REFRESH_MS = 2000;
 
 type OpenDiff = (branch: string, path: string) => void;
+
+/** What a card needs from the board around it. */
+interface CardContext {
+  now: number;
+  openDiff: OpenDiff;
+  /** the factory applies the decisions taken on the board */
+  decide: boolean;
+  /** reads the board again, now */
+  refresh: () => void;
+}
 
 export function App() {
   const [board, setBoard] = useState<Board>();
   const [offline, setOffline] = useState(false);
   const [diff, setDiff] = useState<{ branch: string; path: string }>();
   const openDiff: OpenDiff = (branch, path) => setDiff({ branch, path });
+  const refreshNow = useRef(() => {});
 
   useEffect(() => {
     let closed = false;
     let timer: number | undefined;
+    let busy = false;
+    let again = false;
     const refresh = async () => {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      window.clearTimeout(timer);
       try {
         const response = await fetch("/api/board");
         if (!response.ok) throw new Error(response.statusText);
@@ -27,8 +47,16 @@ export function App() {
       } catch {
         if (!closed) setOffline(true);
       }
-      if (!closed) timer = window.setTimeout(refresh, REFRESH_MS);
+      busy = false;
+      if (closed) return;
+      if (again) {
+        again = false;
+        void refresh();
+      } else {
+        timer = window.setTimeout(refresh, REFRESH_MS);
+      }
     };
+    refreshNow.current = () => void refresh();
     void refresh();
     return () => {
       closed = true;
@@ -41,7 +69,12 @@ export function App() {
     if (product) document.title = `${product} · SoftwareFactory`;
   }, [product]);
 
-  const now = Date.now();
+  const context: CardContext = {
+    now: Date.now(),
+    openDiff,
+    decide: board?.decide ?? false,
+    refresh: () => refreshNow.current(),
+  };
   return (
     <div className="app">
       <header className="top">
@@ -56,7 +89,7 @@ export function App() {
       {board && (
         <main className="board">
           {board.columns.map((column) => (
-            <ColumnView key={column.id} column={column} now={now} openDiff={openDiff} />
+            <ColumnView key={column.id} column={column} context={context} />
           ))}
         </main>
       )}
@@ -65,7 +98,7 @@ export function App() {
   );
 }
 
-function ColumnView({ column, now, openDiff }: { column: Column; now: number; openDiff: OpenDiff }) {
+function ColumnView({ column, context }: { column: Column; context: CardContext }) {
   const heading = `column-${column.id}`;
   return (
     <section className={`column ${column.id}`} aria-labelledby={heading}>
@@ -77,7 +110,7 @@ function ColumnView({ column, now, openDiff }: { column: Column; now: number; op
       <div className="cards">
         {column.cards.length ? (
           column.cards.map((card) => (
-            <CardView key={card.id} card={card} merged={column.id === "done"} now={now} openDiff={openDiff} />
+            <CardView key={card.id} card={card} column={column.id} context={context} />
           ))
         ) : (
           <p className="empty">Nothing here</p>
@@ -87,8 +120,10 @@ function ColumnView({ column, now, openDiff }: { column: Column; now: number; op
   );
 }
 
-function CardView({ card, merged, now, openDiff }: { card: Card; merged: boolean; now: number; openDiff: OpenDiff }) {
+function CardView({ card, column, context }: { card: Card; column: Column["id"]; context: CardContext }) {
   const { branch, changes } = card;
+  const { now, openDiff } = context;
+  const merged = column === "done";
   return (
     <article className={`card ${card.state}`}>
       <div className="card-top">
@@ -122,6 +157,16 @@ function CardView({ card, merged, now, openDiff }: { card: Card; merged: boolean
         </p>
       )}
       {branch && changes && <ChangeList changes={changes} onOpen={(path) => openDiff(branch, path)} />}
+      {branch && column === "approval" && (card.state === "waiting" || card.decision) && (
+        <DecisionForm
+          key={branch}
+          branch={branch}
+          decide={context.decide}
+          decision={card.decision}
+          refused={card.refused}
+          onSent={context.refresh}
+        />
+      )}
       {card.description && (
         <details>
           <summary>Description</summary>

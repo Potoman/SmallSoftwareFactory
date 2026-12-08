@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { DecisionRequest } from "../shared/board.ts";
 import { BoardReader } from "./board.ts";
 
 const PORT = 8085;
@@ -11,6 +12,7 @@ const PAGE = fileURLToPath(new URL("../../dist/", import.meta.url));
 // Only requests made to localhost are served: a web page cannot read the board by pointing a domain
 // of its own at this address (DNS rebinding).
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const MAX_BODY_BYTES = 64 * 1024;
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -36,6 +38,56 @@ async function sendFile(response: ServerResponse, path: string, type: string): P
   send(response, 200, type, body);
 }
 
+/** A decision is taken by the board's own page only: another site open in the browser can post to
+ * localhost, but its requests carry its own origin. */
+function fromBoard(request: IncomingMessage): boolean {
+  const site = request.headers["sec-fetch-site"];
+  return request.headers.origin === `http://${request.headers.host}` && (site === undefined || site === "same-origin");
+}
+
+async function readBody(request: IncomingMessage): Promise<string | undefined> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) return undefined;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function parseDecision(body: string): DecisionRequest | undefined {
+  try {
+    const { branch, decision, comment } = JSON.parse(body) as Partial<DecisionRequest>;
+    if (typeof branch === "string" && (decision === "approve" || decision === "reject") && typeof comment === "string") {
+      return { branch, decision, comment };
+    }
+  } catch {
+    // not JSON
+  }
+  return undefined;
+}
+
+async function decide(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  if (!fromBoard(request)) {
+    send(response, 403, "text/plain; charset=utf-8", "Decisions are taken on the board's own page.");
+    return;
+  }
+  if (!request.headers["content-type"]?.startsWith("application/json")) {
+    send(response, 415, "text/plain; charset=utf-8", "A decision is sent as JSON.");
+    return;
+  }
+  const body = await readBody(request);
+  const decision = body === undefined ? undefined : parseDecision(body);
+  if (!decision) {
+    send(response, 400, "text/plain; charset=utf-8", "Not a decision.");
+    return;
+  }
+  const refused = await board.decide(decision.branch, decision.decision, decision.comment);
+  if (refused) send(response, 409, "text/plain; charset=utf-8", refused);
+  else send(response, 202, "application/json", JSON.stringify(decision));
+}
+
 const server = createServer(async (request, response) => {
   try {
     const host = new URL(`http://${request.headers.host ?? ""}`).hostname;
@@ -43,11 +95,15 @@ const server = createServer(async (request, response) => {
       send(response, 403, "text/plain; charset=utf-8", "The dashboard only answers on localhost.");
       return;
     }
+    const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
+    if (request.method === "POST" && pathname === "/api/decision") {
+      await decide(request, response);
+      return;
+    }
     if (request.method !== "GET") {
       send(response, 405, "text/plain; charset=utf-8", "Method not allowed");
       return;
     }
-    const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
     if (pathname === "/api/board") {
       send(response, 200, "application/json", JSON.stringify(await board.read()));
       return;

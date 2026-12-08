@@ -548,3 +548,113 @@ table.patch {
 .patch tr.note {
   color: var(--ink-2);
 }
+
+/* Your decision on a branch waiting for your approval */
+
+.decision {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.decision label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-2);
+}
+
+.decision textarea {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.decision textarea:focus-visible {
+  outline: 2px solid var(--running);
+  outline-offset: -1px;
+}
+
+.decision-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.decision button {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.decision button:hover:not(:disabled) {
+  background: var(--tag);
+}
+
+.decision button.primary {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--card);
+}
+
+.decision button.primary:hover:not(:disabled) {
+  background: var(--ink);
+  opacity: 0.85;
+}
+
+.decision button.primary.approve {
+  background: var(--add-ink);
+  color: #ffffff;
+}
+
+.decision button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.decision-confirm {
+  margin-top: 6px;
+}
+
+.decision-confirm p {
+  margin: 0;
+}
+
+.decision-confirm code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.decision p.decision-hint {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+}
+
+.decision p.decision-error {
+  margin: 6px 0;
+  color: var(--del-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.decision.sent p {
+  margin: 0;
+}
+
+.decision.sent.approve p:first-child {
+  color: var(--add-ink);
+}

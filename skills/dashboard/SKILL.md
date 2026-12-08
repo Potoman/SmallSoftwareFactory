@@ -11,6 +11,6 @@ Arguments: $ARGUMENTS
 Run, from `<product>`, in the foreground: `${CLAUDE_PLUGIN_ROOT}/scripts/factory.sh dashboard`, followed by `stop` and `--port <N>` when the user gave them. It returns as soon as the dashboard is started or stopped. The first start builds the dashboard's container image and can take a minute.
 
 Then tell the user, in their own language:
-- once started: the URL it printed, that the board refreshes by itself, and that it keeps running after this session, until `/sf:dashboard stop` (with the same `--port`, if one was given);
+- once started: the URL it printed, that the board refreshes by itself, that a branch waiting for approval can be approved there, or sent back to the implementer with remarks, and that it keeps running after this session, until `/sf:dashboard stop` (with the same `--port`, if one was given);
 - once stopped: that it is stopped;
 - on an error (no Docker or Podman, the port already taken by another program…): the error and what to do, such as another port with `/sf:dashboard --port 8090`.

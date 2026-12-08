@@ -1,7 +1,10 @@
+import fcntl
 import os
+import re
 import shutil
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -15,7 +18,7 @@ from .gitops import (
 )
 from .graph import build_graph, recursion_limit
 from .settings import (
-    BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, PRODUCT, REPORT_DIR, ROOT, WORKTREE_ROOT,
+    BRANCH_PATTERN, CHECKPOINTS_FILE, LOCK_FILE, MAIN_BRANCH, PRODUCT, REPORT_DIR, ROOT, WORKTREE_ROOT,
 )
 
 USAGE = """\
@@ -36,7 +39,8 @@ Commands:
   watch                                   poll for new/updated REQ-* branches and test them
                                           (a tested branch then waits for approve or reject)
   dashboard [stop]                        start (or stop) the dashboard of the product: a board
-                                          of its requirements on http://localhost:8085
+                                          of its requirements on http://localhost:8085, where a
+                                          tested branch can be approved or rejected too
 
 The product repository is the git repository the command is started from (a fresh git init is
 enough). Requirement paths are relative to it. Runtime state: ~/.local/state/softwarefactory/.
@@ -47,6 +51,7 @@ Options:
   --permission-mode M    Claude Code permission mode for the agents (default auto)
   --port N               port of the dashboard on localhost (default 8085)
 
+The pipelines of a product run one at a time: a command waits for the one running to end.
 Do not run "run" and "watch" at the same time: both would test the same branch.
 
 Exit codes: 0 done, 1 pipeline stopped, 2 usage or environment error,
@@ -195,24 +200,39 @@ def invoke(app, saver, graph_input, config: dict, rid: str | None) -> str:
     return result
 
 
+@contextmanager
+def pipeline_lock():
+    """One pipeline at a time in a product: they all work in its main checkout, and a decision taken on
+    the dashboard may resume one while another runs."""
+    with LOCK_FILE.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            info("Another pipeline of this product is running: waiting for it to end...")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def start(app, saver, state: dict) -> str:
     branch = state.get("branch")
-    if branch and branch in threads_by_branch(app, saver):
-        raise FactoryError(f"A pipeline is already in progress or waiting for human validation on {branch}.")
-    config = thread_config(f"{state['command']}-{datetime.now():%Y%m%d-%H%M%S-%f}", state["max_attempts"])
-    subject = branch or state["target"]
-    return invoke(app, saver, state, config, req_id(subject) if subject else None)
+    with pipeline_lock():
+        if branch and branch in threads_by_branch(app, saver):
+            raise FactoryError(f"A pipeline is already in progress or waiting for human validation on {branch}.")
+        config = thread_config(f"{state['command']}-{datetime.now():%Y%m%d-%H%M%S-%f}", state["max_attempts"])
+        subject = branch or state["target"]
+        return invoke(app, saver, state, config, req_id(subject) if subject else None)
 
 
 def decide(app, saver, opts: dict) -> str:
     """Resumes the pipeline that waits for a human validation of the branch."""
     branch = opts["target"]
-    thread_id = threads_by_branch(app, saver).get(branch)
-    if not thread_id or not is_waiting(app, thread_config(thread_id)):
-        raise FactoryError(f"No pipeline is waiting for human validation of {branch}.")
-    max_attempts = app.get_state(thread_config(thread_id)).values["max_attempts"]
-    answer = {"decision": opts["command"], "comment": opts["comment"]}
-    return invoke(app, saver, Command(resume=answer), thread_config(thread_id, max_attempts), req_id(branch))
+    with pipeline_lock():
+        thread_id = threads_by_branch(app, saver).get(branch)
+        if not thread_id or not is_waiting(app, thread_config(thread_id)):
+            raise FactoryError(f"No pipeline is waiting for human validation of {branch}.")
+        max_attempts = app.get_state(thread_config(thread_id)).values["max_attempts"]
+        answer = {"decision": opts["command"], "comment": opts["comment"]}
+        return invoke(app, saver, Command(resume=answer), thread_config(thread_id, max_attempts), req_id(branch))
 
 
 def watch(app, saver, opts: dict) -> None:
@@ -246,6 +266,12 @@ def main(argv: list[str]) -> int:
         info(f"Product repository: {PRODUCT}")
         if opts["command"] == "dashboard":
             run_dashboard(opts)
+            return 0
+        if opts["command"] == "decisions":
+            # not for a human: started with each dashboard container, see dashboard.serve_decisions
+            if not re.fullmatch(r"[0-9a-f]{12,64}", opts["target"]) or opts["comment"]:
+                raise UsageError
+            dashboard.serve_decisions(opts["target"])
             return 0
         check_environment()
         state = initial_state(opts)
