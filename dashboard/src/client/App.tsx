@@ -145,10 +145,15 @@ function CardView({ card, column, context }: { card: Card; column: Column["id"];
           )}
         </span>
       </p>
-      {(card.branch || card.attempt || card.report) && (
+      {(card.branch || card.attempt || card.pullRequest || card.report) && (
         <p className="meta">
           {card.branch && <code>{card.branch}</code>}
           {card.attempt && <span>attempt {card.attempt}</span>}
+          {card.pullRequest && (
+            <a href={card.pullRequest} target="_blank" rel="noreferrer">
+              pull request
+            </a>
+          )}
           {card.report && (
             <a href={`/reports/${encodeURIComponent(card.report)}`} target="_blank" rel="noreferrer">
               last report

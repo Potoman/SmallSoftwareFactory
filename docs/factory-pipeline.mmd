@@ -2,7 +2,8 @@
 flowchart TD
     subgraph REQ["Requirement pipeline · the product: the git repository Claude Code runs in"]
         direction TB
-        NEW(["/sf:req-new → run"]) --> CHECK["1 · req-checker"]
+        ISSUE(["/sf:issues N → run or update<br/>GitHub: issue labeled factory"]):::github --> CHECK["1 · req-checker"]
+        NEW(["/sf:req-new → run"]) --> CHECK
         UPD(["/sf:req-update → update"]) --> CHECK
         CHKONLY(["check"]):::entry --> CHECK
         CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main
@@ -23,7 +24,15 @@ flowchart TD
         FIX -->|"not DONE"| S4["Stop: fix not done"]:::stop
 
         TESTER -->|"PASS"| HUMAN{{"4 · human validation<br/>pause, exit 3"}}:::human
-        DECIDE(["approve / reject branch"]):::entry -->|"resume"| HUMAN
+        TESTER -->|"PASS, on GitHub"| PR["3bis · push the branch<br/>open or update its pull request"]:::github
+        PR -->|"published, or GitHub error (exit 2)"| HUMAN
+        DECIDE(["approve / reject branch<br/>/sf:issues accept / comment N"]):::entry -->|"resume"| HUMAN
+        SYNC(["sync: pull request merged<br/>or closed on GitHub"]):::github -->|"resume"| HUMAN
+        HUMAN -->|"closed on GitHub"| S7["Stop: pull request closed"]:::stop
+        HUMAN -->|"approve, on GitHub,<br/>or merged there"| MPR["5 · merge the pull request<br/>local master follows"]:::github
+        MPR -->|"GitHub error: exit 2"| HUMAN
+        MPR -->|"master moved: stale,<br/>retest, up to 3 times"| CAND
+        MPR -->|"merged"| REG
         HUMAN -->|"approve"| FF["5 · merge --ff-only"]:::main
         HUMAN -->|"reject + comment:<br/>no attempt used"| FIX
         TESTER -.->|"PASS, already approved,<br/>branch unchanged"| FF
@@ -39,4 +48,5 @@ flowchart TD
     classDef main fill:#e1f1ee,stroke:#0b7663,color:#075e4f
     classDef loop fill:#fcf2e0,stroke:#9a5b00,color:#5c3700
     classDef human fill:#e8eefb,stroke:#2f55a4,color:#1d3770
+    classDef github fill:#f1eafa,stroke:#6b3fa0,color:#45236e
     classDef entry stroke-dasharray:6 4

@@ -6,7 +6,8 @@ The only thing the container writes is a decision taken on the board, in DECISIO
 it, since approve and reject need the agents and the git of the host. The decision runner, a process
 of the host started with the container, applies them, as "factory.sh approve|reject" would: in
 DECISIONS_DIR, <branch>.json waits for it, <branch>.applying is being applied, <branch>.error says why
-the orchestrator refused it, and .runner-<pid> is its heartbeat."""
+the orchestrator refused it, and .runner-<pid> is its heartbeat. When the product is on GitHub, it also
+runs "factory.sh sync" again and again, for the pull requests merged or closed there."""
 
 import hashlib
 import json
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import github
 from .console import FactoryError, info, ok
 from .settings import BRANCH_PATTERN, DECISIONS_DIR, PRODUCT, ROOT, STATE_DIR
 
@@ -28,7 +30,9 @@ LABEL = "sf.dashboard=1"
 DEFAULT_PORT = 8085
 RUNNER_LOG = STATE_DIR / "decisions.log"
 RUNNER_LOG_MAX_BYTES = 5_000_000
+SYNC_OUTPUT = DECISIONS_DIR / f".sync-{os.getpid()}.output"
 POLL_SECONDS = 2
+SYNC_SECONDS = 60
 # a runner silent for longer is dead (dashboard/src/server/decisions.ts)
 RUNNER_TIMEOUT_SECONDS = 10
 EXIT_REFUSED = 2
@@ -216,6 +220,22 @@ def finish(applying: Applying) -> None:
     applying.file.unlink(missing_ok=True)
 
 
+def start_sync() -> subprocess.Popen:
+    with SYNC_OUTPUT.open("w") as stream:
+        return subprocess.Popen([sys.executable, "-m", "softwarefactory", "sync"],
+                                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+
+
+def finish_sync(code: int, previous: str) -> str:
+    """Logs what sync did, once: its first line only names the product, and an error (GitHub out of reach)
+    comes back at each call."""
+    text = SYNC_OUTPUT.read_text(errors="replace")
+    SYNC_OUTPUT.unlink(missing_ok=True)
+    if len(text.splitlines()) > 1 and text != previous:
+        log(f"sync: exit code {code}\n{text}")
+    return text
+
+
 def forget_dead(current: Applying | None) -> None:
     """What a runner that was killed left: its heartbeat, and its decisions once their process is over."""
     for file in DECISIONS_DIR.glob("*.applying"):
@@ -235,13 +255,15 @@ def forget_dead(current: Applying | None) -> None:
 
 def serve_decisions(container: str) -> None:
     """The decision runner of a dashboard container: while it runs, applies the decisions taken on the
-    dashboards of the product, one at a time. Once the container is gone, it ends as soon as the decision
-    it applies, if any, is applied."""
+    dashboards of the product, one at a time, and follows its pull requests. Once the container is gone,
+    it ends as soon as what it runs, if anything, is over."""
     docker = engine()
     DECISIONS_DIR.mkdir(parents=True, exist_ok=True)
     heartbeat = DECISIONS_DIR / f".runner-{os.getpid()}"
     log(f"decision runner {os.getpid()} started for {PRODUCT}, container {container[:12]}")
     current: Applying | None = None
+    syncing: subprocess.Popen | None = None
+    synced, sync_text = 0.0, ""
     try:
         while True:
             served = running(docker, container)
@@ -252,9 +274,14 @@ def serve_decisions(container: str) -> None:
             if current and current.process.poll() is not None:
                 finish(current)
                 current = None
+            if syncing and syncing.poll() is not None:
+                sync_text = finish_sync(syncing.returncode, sync_text)
+                syncing, synced = None, time.monotonic()
             forget_dead(current)
-            if not served and not current:
+            if not served and not current and not syncing:
                 break
+            if served and not syncing and time.monotonic() - synced >= SYNC_SECONDS and github.repo():
+                syncing = start_sync()
             if served and not current:
                 for pending in sorted(DECISIONS_DIR.glob("REQ-*.json")):
                     current = take(pending)

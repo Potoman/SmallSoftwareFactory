@@ -50,10 +50,10 @@ def agent_definition(agent: str) -> dict:
 
 
 def run_agent(agent: str, prompt: str, workdir: Path, report_name: str, permission_mode: str) -> AgentResult:
-    # git push is denied here, not in .claude/settings.json, so that the user's own sessions may push.
+    # git push and gh are denied here, not in .claude/settings.json, so that the user's own sessions may use them.
     info(f"-> agent '{agent}' in {workdir}")
     command = ["claude", "-p", "--agent", agent, "--permission-mode", permission_mode,
-               "--disallowedTools", "Bash(git push:*)", "--output-format", "text"]
+               "--disallowedTools", "Bash(git push:*)", "Bash(gh:*)", "--output-format", "text"]
     # The product holds no factory file: the agent, its rules and its settings are given on the command line.
     command += ["--agents", json.dumps({agent: agent_definition(agent)}),
                 "--settings", str(ROOT / ".claude" / "settings.json")]

@@ -15,6 +15,8 @@ of agents checks them, implements them, tests them and asks you before anything 
 - [uv](https://docs.astral.sh/uv/) (it installs the orchestrator's Python environment in `~/.cache/softwarefactory/`)
 - the `claude` CLI (Claude Code), logged in
 - Docker or Podman: every build and test runs in one-shot containers, nothing is installed on the host
+- for a product on GitHub: the [GitHub CLI](https://cli.github.com/) (`gh`), logged in with `gh auth login` (answer yes
+  when it offers to authenticate Git)
 
 ## Installation
 
@@ -96,6 +98,51 @@ flowchart TD
 `/sf:req-update <ID> <change>` follows the same chain for a requirement already merged: it edits the file
 in place, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
 
+## A product on GitHub
+
+When the `origin` of the product is on github.com, requirements come from its issues and reach `master`
+through pull requests. Everything still runs on your machine, when you ask for it: no GitHub Actions, no
+runner, no secret on GitHub.
+
+```
+/sf:issues                       the open issues labeled "factory"
+/sf:issues 12                    run the chain on issue 12, up to its pull request
+/sf:issues comment 12 <remarks>  send its pull request back to the implementer
+/sf:issues accept 12             merge its pull request, then run the regression
+```
+
+```mermaid
+flowchart TD
+    I(["GitHub issue 12, label factory"]) -->|"/sf:issues 12"| R["requirements/REQ-012-title.md"]
+    N(["/sf:req-new + your need"]) -->|creates the issue| I
+    R --> C["1 · check, 2 · implement, 3 · test<br/>on your machine, as above"]
+    C -->|PASS| P["push of the branch<br/>pull request: Closes #12"]
+    P --> H{{"4 · human validation"}}
+    H -->|"/sf:issues comment 12"| F["implementer fixes the branch"]
+    F --> C
+    H -->|"/sf:issues accept 12"| M["5 · the pull request is merged<br/>the issue is closed"]
+    H -->|"Merge button of GitHub"| M
+    M --> G["6 · regression"]
+```
+
+- **Issue.** Write it in any language and label it `factory`. `/sf:req-new` and `/sf:req-update` create it for
+  you, then run the chain at once. The ID of a new requirement is the number of its issue: `REQ-012` for
+  issue 12. An update keeps the ID of its requirement.
+- **Requirement.** It is still a file of `requirements/`, committed on the branch with the code and the tests:
+  the agents read the requirements there, not in the issues.
+- **Pull request.** The branch is pushed once it passed its test. The pull request holds the requirement, then
+  each test report and each of your remarks as comments. A comment you write on GitHub itself is not read
+  by the factory: use `/sf:issues comment`, or the dashboard.
+- **Merge.** `accept` merges it with a merge commit, only if it is still the commit that was tested on top of
+  the current `master`. Otherwise it is tested again first. You can also use the button of GitHub: the next
+  `/sf:issues`, or the dashboard within a minute while it runs, sees it and runs the regression. A pull
+  request closed without being merged stops its pipeline, and `/sf:issues 12` takes it up again.
+- **`master`** moves on GitHub only, and the local one follows it. It must be the default branch of the
+  repository. An empty repository is fine: the factory pushes the first `master`.
+
+If GitHub cannot be reached when the branch is published or merged, the branch keeps waiting for you:
+accept it again later.
+
 ## Dashboard
 
 ```
@@ -115,7 +162,7 @@ until `/sf:dashboard stop`. Each requirement is a card in the column of its stag
 | Done | is merged into `master` |
 
 A card shows what happens to the requirement and for how long, its branch, the attempt of the candidate
-test and a link to its last report. A pipeline that stopped, because it failed or was killed, leaves its
+test and links to its last report and, on GitHub, to its pull request. A pipeline that stopped, because it failed or was killed, leaves its
 card in the column where it stopped, marked in red.
 
 A card waiting for your approval also lists the files its branch changes, with the lines added and
@@ -157,6 +204,9 @@ claude --plugin-dir ..
 > /sf:req-new The software is written in Rust.
 ```
 
+Without an `origin`, `test/` tries the factory without GitHub. To try it with GitHub, give it a private
+repository made for that as its `origin`.
+
 `--plugin-dir` loads the plugin from this folder for the session: edits are picked up at the next
 start, or with `/reload-plugins`.
 
@@ -171,23 +221,26 @@ repository (`--help` for the details):
 | `update <requirement>` | the same for a merged requirement edited in place |
 | `check <requirement>` | consistency check and classification only |
 | `test <branch>` | test, validation, merge and regression of an existing branch |
-| `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline |
+| `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline (on GitHub, the number of the issue will do for `<branch>`) |
+| `sync` | on GitHub: follow the pull requests merged or closed there |
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
 | `dashboard [stop]` | start (or stop) the dashboard on <http://localhost:8085> (`--port N` for another port) |
 
+On GitHub, `run` and `update` need the issue: `--issue 12`.
+
 The pipelines of a product run one at a time, since they work in its checkout: a command started while
 another one runs waits for it to end.
 
-Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error, `3` waiting for your
-validation.
+Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error (GitHub included: the branch
+then still waits for your validation), `3` waiting for your validation.
 
 ## Layout
 
 | Path | Content |
 |---|---|
 | `.claude-plugin/` | the plugin manifest (`sf`) and its marketplace (`softwarefactory`) |
-| `skills/` | `/sf:req-new`, `/sf:req-update`, `/sf:dashboard` |
+| `skills/` | `/sf:req-new`, `/sf:req-update`, `/sf:issues`, `/sf:dashboard` |
 | `.claude/agents/` | the agents run by the orchestrator: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
 | `rules.md` | the rules every agent follows |
 | `CLAUDE.md` | how to develop the factory itself |

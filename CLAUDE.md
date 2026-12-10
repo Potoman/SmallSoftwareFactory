@@ -1,11 +1,11 @@
 # SoftwareFactory
 
-This repository is the SoftwareFactory, a Claude Code plugin named `sf`. Installed in a project, it builds that project's software with a chain of agents, from requirements written in the project's `requirements/` (`/sf:req-new`, `/sf:req-update`). This repository holds only the factory: no software is ever built in it.
+This repository is the SoftwareFactory, a Claude Code plugin named `sf`. Installed in a project, it builds that project's software with a chain of agents, from requirements written in the project's `requirements/` (`/sf:req-new`, `/sf:req-update`), or from its GitHub issues (`/sf:issues`). This repository holds only the factory: no software is ever built in it.
 
 ## Layout
 
 - `.claude-plugin/`: the plugin manifest (`plugin.json`) and the marketplace that lists it (`marketplace.json`).
-- `skills/`: the user's entry points, `req-new`, `req-update` and `dashboard`.
+- `skills/`: the user's entry points, `req-new`, `req-update`, `issues` and `dashboard`.
 - `.claude/agents/`: the agents the orchestrator runs headless with `claude -p` (`req-checker`, `implementer`, `branch-tester`, `regression-tester`). They are not plugin components: the orchestrator passes them on the command line, with `.claude/settings.json`.
 - `rules.md`: the rules every agent follows, given with its instructions together with `requirements/_TEMPLATE.md`.
 - `scripts/`: the orchestrator, a LangGraph graph in Python (`scripts/softwarefactory/`) started by `scripts/factory.sh` and run by uv. It works on the git repository it is started from.

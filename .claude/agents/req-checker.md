@@ -13,7 +13,7 @@ You are given the path of a **new** requirement, or, in **update mode**, the pat
 
 1. Read the new requirement. Check that:
    - the frontmatter contains `id` and `title`;
-   - the ID has the format `REQ-` + 3 digits, and the file name starts with that ID;
+   - the ID has the format `REQ-` + at least 3 digits, and the file name starts with that ID;
    - the `## Description` section exists and is not empty.
 2. List the existing requirements:
    - merged ones: `git ls-tree --name-only master requirements/`, read with `git show master:<path>`;

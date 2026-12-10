@@ -47,10 +47,20 @@ def assert_main_ready(allowed: str | None = None, repo: Path = PRODUCT) -> None:
 
 
 def req_id(path: str) -> str:
-    match = re.match(r"^(REQ-[0-9]{3})", Path(path).name)
+    match = re.match(r"^(REQ-[0-9]{3,})", Path(path).name)
     if not match:
         raise FactoryError(f"Cannot read a REQ-xxx id from '{path}'.")
     return match.group(1)
+
+
+def requirement_on(ref: str, rid: str) -> tuple[str, str]:
+    """The title and the description of a requirement, as they are on a branch or a commit."""
+    files = git_out("ls-tree", "--name-only", ref, "requirements/").splitlines()
+    file = next((name for name in files if Path(name).name.startswith(f"{rid}-")), None)
+    text = git_out("show", f"{ref}:{file}") if file else ""
+    title = re.search(r"^title:[ \t]*(.+?)[ \t]*$", text, re.MULTILINE)
+    description = re.search(r"^## Description[ \t]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return title.group(1) if title else ref, description.group(1).strip() if description else ""
 
 
 @contextmanager

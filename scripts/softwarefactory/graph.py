@@ -8,6 +8,11 @@ Merges are done by the graph's own nodes only (never by an agent):
   4. git merge --ff-only <candidate>, so master becomes the tested commit
      (refused if master moved in between: the candidate is then rebuilt and retested, and the
      approval still holds as long as the branch did not change).
+
+When the origin of the product is on GitHub (github.py), the tested branch is published as a pull request
+before the pause, and step 4 is done by GitHub: the pull request is merged, refused as well if master moved,
+then the local master follows. An error of GitHub brings the pipeline back to the pause: approving again
+tries again.
 """
 
 from pathlib import Path
@@ -16,12 +21,12 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import board
+from . import board, github
 from .agents import run_agent, run_on_main, save_report
-from .console import FactoryError, info, ko, ok, step
+from .console import FactoryError, error, info, ko, ok, step
 from .gitops import (
     assert_main_ready, branch_exists, git, git_ok, git_out, record_tested, req_id,
-    sha_of, worktree,
+    requirement_on, sha_of, worktree,
 )
 from .settings import (
     BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
@@ -44,6 +49,11 @@ class State(TypedDict, total=False):
     candidate: str
     tested: str            # the branch commit the candidate was built from
     approved: str          # the branch commit a human approved
+    issue: int             # on GitHub: the issue that asks for the requirement
+    pr: int                # on GitHub: the pull request of the branch
+    pr_url: str
+    published: str         # on GitHub: the branch commit the pull request was last updated to
+    refused: str           # why GitHub could not publish or merge the branch, until a human decides again
     merged: bool
     verdict: str           # last agent verdict that drives a route
     failed: bool
@@ -152,29 +162,62 @@ def branch_test(state: State) -> State:
     return update
 
 
+def publish(state: State) -> State:
+    """On GitHub: pushes the tested branch, opens its pull request if it has none, and adds the test
+    report to it."""
+    branch, tested = state["branch"], state["tested"]
+    if state.get("published") == tested:
+        return {}
+    step(f"3bis. Pull request: {branch}")
+    rid = req_id(branch)
+    title, description = requirement_on(branch, rid)
+    closes = f"Closes #{state['issue']}\n\n" if state.get("issue") else ""
+    update = " (update)" if branch.startswith(f"{rid}-update-") else ""
+    try:
+        pr, url = github.publish(branch, f"{rid}: {title}{update}", f"{closes}{description}\n")
+    except FactoryError as exc:
+        error(str(exc))
+        return {"refused": str(exc)}
+    report = Path(state["test_report"]).read_text().strip()
+    github.comment(pr, f"Candidate merge of {tested} into {MAIN_BRANCH} tested by the factory.\n\n{report}\n")
+    ok(f"Pull request: {url}")
+    return {"pr": pr, "pr_url": url, "published": tested, "refused": ""}
+
+
 def validate(state: State) -> State:
     """Pauses the graph until a human approves or rejects the tested branch. An approval holds
-    while the branch does not change (a stale candidate rebuilt after master moved)."""
+    while the branch does not change (a stale candidate rebuilt after master moved), unless GitHub
+    could not follow it."""
     branch, candidate, report = state["branch"], state["candidate"], state["test_report"]
-    if state.get("approved") == state["tested"]:
+    if state.get("approved") == state["tested"] and not state.get("refused"):
         ok(f"{branch} was already approved and did not change since: no new validation.")
         return {"verdict": "APPROVED"}
     board.enter("validate", state)
     step(f"4. Human validation: {branch}")
+    if state.get("pr_url"):
+        info(f"   pull request: {state['pr_url']}")
     info(f"   branch: {branch}\n   candidate commit: {candidate}\n   test report: {report}\n"
          f"   approve: scripts/factory.sh approve {branch}\n"
          f"   reject:  scripts/factory.sh reject {branch} \"<comment>\"")
     answer = interrupt({"branch": branch, "candidate": candidate, "test_report": report})
     if answer["decision"] == "approve":
         ok(f"{branch} approved by a human.")
-        return {"verdict": "APPROVED", "approved": state["tested"]}
+        return {"verdict": "APPROVED", "approved": state["tested"], "refused": ""}
+    if answer["decision"] == "merged":
+        ok(f"{branch} was merged on GitHub.")
+        return {"verdict": "MERGED", "refused": ""}
+    if answer["decision"] == "closed":
+        ko(f"The pull request of {branch} was closed on GitHub without being merged.")
+        return {"verdict": "CLOSED", "failed": True}
     review = save_report(
         f"review-{branch}",
         f"A human reviewer rejected {branch} (tested as candidate {candidate}).\n\n"
         f"Comment:\n{answer['comment']}\n\nVERDICT: REJECTED",
     )
     ko(f"{branch} rejected by a human. See {review}")
-    return {"verdict": "REJECTED", "test_verdict": "REJECTED", "test_report": review}
+    if state.get("pr"):
+        github.comment(state["pr"], f"Sent back to the implementer:\n\n{answer['comment']}\n")
+    return {"verdict": "REJECTED", "test_verdict": "REJECTED", "test_report": review, "refused": ""}
 
 
 def fix(state: State) -> State:
@@ -203,12 +246,21 @@ def merge(state: State) -> State:
     candidate was built: the candidate is stale, rebuilt and retested (not a failed attempt)."""
     branch, candidate = state["branch"], state["candidate"]
     board.enter("merge", state)
-    step(f"5. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
-    assert_main_ready()
-    merged = git_ok("merge", "--ff-only", candidate)
+    if github.repo():
+        step(f"5. Merge of the pull request: {state['pr_url']}")
+        try:
+            merged = merge_pull_request(state)
+        except FactoryError as exc:
+            error(str(exc))
+            return {"merged": False, "refused": str(exc)}
+    else:
+        step(f"5. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
+        assert_main_ready()
+        merged = git_ok("merge", "--ff-only", candidate)
+        if merged:
+            ok(f"{MAIN_BRANCH} is now the tested commit {candidate}.")
     git("update-ref", "-d", f"refs/factory/candidates/{branch}")
     if merged:
-        ok(f"{MAIN_BRANCH} is now the tested commit {candidate}.")
         return {"merged": True}
     ko(f"{MAIN_BRANCH} moved since the candidate was built: it is stale and will be retested.")
     stale = state["stale"] + 1
@@ -216,6 +268,27 @@ def merge(state: State) -> State:
         ko(f"{MAIN_BRANCH} keeps moving; giving up on {branch} for now.")
         return {"merged": False, "stale": stale, "failed": True}
     return {"merged": False, "stale": stale}
+
+
+def merge_pull_request(state: State) -> bool:
+    """False when master moved since the candidate was built. The pull request may be merged already, with
+    the button of GitHub, or by a former attempt that lost GitHub right after."""
+    branch, candidate, pr = state["branch"], state["candidate"], state["pr"]
+    if github.pr_state(pr) != "MERGED":
+        github.sync_master()
+        if sha_of(f"{candidate}^1") != sha_of(MAIN_BRANCH):
+            return False
+        github.merge(pr, state["tested"], f"Merge {branch} (#{pr})")
+    github.fetch_merged(pr)
+    if git_ok("diff", "--quiet", candidate, MAIN_BRANCH):
+        ok(f"{MAIN_BRANCH} now has the content of the tested commit {candidate}.")
+    else:
+        info(f"{MAIN_BRANCH} differs from the tested commit {candidate}: the regression tests it as it is.")
+    if state["published"] == sha_of(branch) and not git_ok("merge-base", "--is-ancestor", branch, MAIN_BRANCH):
+        # squashed or rebased on GitHub: git would take the branch for one still in progress
+        info(f"{branch} ({sha_of(branch)}) is not in the history of {MAIN_BRANCH}: local branch deleted.")
+        git("branch", "-D", branch)
+    return True
 
 
 def regression(state: State) -> State:
@@ -254,32 +327,41 @@ def after_check(state: State) -> str:
 
 def after_branch_test(state: State) -> str:
     if state["test_verdict"] == "PASS":
-        return "validate"
+        return "publish" if github.repo() else "validate"
     return END if state.get("failed") else "fix"
 
 
 def after_validate(state: State) -> str:
-    return "merge" if state["verdict"] == "APPROVED" else "fix"
+    if state["verdict"] == "CLOSED":
+        return END
+    if state["verdict"] == "REJECTED":
+        return "fix"
+    if state["verdict"] == "APPROVED" and github.repo() and state.get("published") != state["tested"]:
+        return "publish"  # GitHub refused it before the pause
+    return "merge"
 
 
 def after_merge(state: State) -> str:
     if state["merged"]:
         return "regression"
+    if state.get("refused"):
+        return "validate"
     return END if state.get("failed") else "branch_test"
 
 
 def build_graph(checkpointer):
     graph = StateGraph(State)
-    for node in (check, implement, branch_test, validate, fix, merge, regression):
+    for node in (check, implement, branch_test, publish, validate, fix, merge, regression):
         graph.add_node(node.__name__, node)
 
     graph.add_conditional_edges(START, lambda state: ENTRY[state["command"]], sorted(set(ENTRY.values())))
     graph.add_conditional_edges("check", after_check, ["implement", END])
     graph.add_conditional_edges("implement", unless_failed("branch_test"), ["branch_test", END])
-    graph.add_conditional_edges("branch_test", after_branch_test, ["validate", "fix", END])
-    graph.add_conditional_edges("validate", after_validate, ["merge", "fix"])
+    graph.add_conditional_edges("branch_test", after_branch_test, ["publish", "validate", "fix", END])
+    graph.add_edge("publish", "validate")
+    graph.add_conditional_edges("validate", after_validate, ["publish", "merge", "fix", END])
     graph.add_conditional_edges("fix", unless_failed("branch_test"), ["branch_test", END])
-    graph.add_conditional_edges("merge", after_merge, ["regression", "branch_test", END])
+    graph.add_conditional_edges("merge", after_merge, ["regression", "branch_test", "validate", END])
     graph.add_edge("regression", END)
     return graph.compile(checkpointer=checkpointer)
 
@@ -287,4 +369,4 @@ def build_graph(checkpointer):
 def recursion_limit(max_attempts: int) -> int:
     """Upper bound of the steps one invocation (a start, or a resume after a human decision) can
     take: the factory stages, the fix loop and the stale-candidate loop."""
-    return 10 + 2 * max_attempts + 3 * (MAX_STALE_RETRIES + 1)
+    return 10 + 2 * max_attempts + 4 * (MAX_STALE_RETRIES + 1)

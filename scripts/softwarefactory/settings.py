@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN_BRANCH = "master"
-BRANCH_PATTERN = re.compile(r"^REQ-[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*$")
+BRANCH_PATTERN = re.compile(r"^REQ-[0-9]{3,}-[a-z0-9]+(-[a-z0-9]+)*$")
 MAX_STALE_RETRIES = 3
 
 # The product is the git repository factory.sh was started from.

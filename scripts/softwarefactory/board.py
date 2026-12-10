@@ -15,7 +15,7 @@ from .settings import BOARD_DIR
 
 HEARTBEAT = 20
 # the fields of the graph state the dashboard shows
-STATE_FIELDS = ("command", "branch", "kind", "attempt", "max_attempts", "test_verdict")
+STATE_FIELDS = ("command", "branch", "kind", "attempt", "max_attempts", "test_verdict", "pr_url")
 
 _lock = threading.Lock()
 _status: dict = {}

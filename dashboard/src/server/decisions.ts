@@ -4,7 +4,7 @@ import type { DecisionKind } from "../shared/board.ts";
 
 /** A runner silent for longer is dead (RUNNER_TIMEOUT_SECONDS in scripts/softwarefactory/dashboard.py). */
 const RUNNER_TIMEOUT_MS = 10_000;
-const BRANCH_FILE = /^(REQ-\d{3}-[a-z0-9-]+)\.(json|applying|error)$/;
+const BRANCH_FILE = /^(REQ-\d{3,}-[a-z0-9-]+)\.(json|applying|error)$/;
 
 export interface Taken {
   decision: DecisionKind;

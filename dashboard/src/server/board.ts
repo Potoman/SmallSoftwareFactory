@@ -23,6 +23,7 @@ interface Status {
   max_attempts?: number;
   test_verdict?: string;
   report?: string;
+  pr_url?: string;
 }
 
 interface Requirement {
@@ -39,8 +40,8 @@ interface Placement {
 }
 
 const MAIN_BRANCH = "master";
-const REQUIREMENT_FILE = /^requirements\/(REQ-\d{3})-[^/]+\.md$/;
-const BRANCH = /^REQ-\d{3}-[a-z0-9]+(-[a-z0-9]+)*$/;
+const REQUIREMENT_FILE = /^requirements\/(REQ-\d{3,})-[^/]+\.md$/;
+const BRANCH = /^REQ-\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/;
 /** A running pipeline silent for longer than this was killed before it could record its end. */
 const HEARTBEAT_TIMEOUT_MS = 90_000;
 const MAX_COMMENT_LENGTH = 20_000;
@@ -72,6 +73,10 @@ const STAGE_NAME: Record<Stage, string> = {
   merge: "the merge",
   regression: "the regression tests",
 };
+
+function byId(a: Card, b: Card): number {
+  return a.id.localeCompare(b.id, "en", { numeric: true });
+}
 
 function activity(status: Status): string {
   switch (status.stage) {
@@ -164,6 +169,7 @@ export class BoardReader {
         since: placement.since,
         attempt,
         report: status?.report,
+        pullRequest: status?.pr_url,
         changes: waiting ? await changes(this.product, MAIN_BRANCH, branch) : undefined,
         decision: branch ? decisions.taken.get(branch) : undefined,
         // a refusal older than the wait is about a former wait of the branch
@@ -178,7 +184,7 @@ export class BoardReader {
         ...column,
         cards: cards
           .get(column.id)!
-          .sort((a, b) => (column.id === "done" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id))),
+          .sort((a, b) => (column.id === "done" ? byId(b, a) : byId(a, b))),
       })),
     };
   }
@@ -265,7 +271,7 @@ export class BoardReader {
       this.product, "branch", "--no-merged", MAIN_BRANCH, "--format=%(refname:short)", "--list", "REQ-*",
     );
     for (const name of names.split("\n")) {
-      const id = /^REQ-\d{3}(?=-)/.exec(name)?.[0];
+      const id = /^REQ-\d{3,}(?=-)/.exec(name)?.[0];
       if (id) branches.set(id, [...(branches.get(id) ?? []), name]);
     }
     return branches;
@@ -275,7 +281,7 @@ export class BoardReader {
     const statuses = new Map<string, Status>();
     const dir = join(this.stateDir, "board");
     const files = await readdir(dir).catch(() => [] as string[]);
-    for (const file of files.filter((name) => /^REQ-\d{3}\.json$/.test(name))) {
+    for (const file of files.filter((name) => /^REQ-\d{3,}\.json$/.test(name))) {
       try {
         const status = JSON.parse(await readFile(join(dir, file), "utf8")) as Status;
         statuses.set(status.id, status);

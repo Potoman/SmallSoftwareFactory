@@ -41,7 +41,7 @@ A requirement that mixes both is rejected and must be split.
 
 - **Requirement**: `requirements/<ID>-<short-title>.md`, following the requirement template given below.
   - It says what is required, never how to test it: the agents decide, from its description, how to verify it.
-  - ID: `REQ-` followed by 3 digits (`REQ-001`). Unique, never reused.
+  - ID: `REQ-` followed by at least 3 digits (`REQ-001`). Unique, never reused. When the product is on GitHub, it is the number of the issue that asked for the requirement (issue 12 → `REQ-012`), so the IDs do not follow one another.
   - A requirement is "merged" when its file is present on `master`. Until then it lives in its branch.
   - A merged requirement is changed with `/sf:req-update <ID> <change>`. It keeps its ID and file name. It is never committed to `master` directly.
 - **Branch**: `<ID>-<short-title-in-kebab-case>`, e.g. `REQ-001-email-login`. Only `[a-z0-9-]` after the ID.
@@ -53,7 +53,7 @@ A requirement that mixes both is rejected and must be split.
 ## Rules for all agents
 
 - Never modify an existing requirement, except the one being implemented or updated.
-- Never modify `master`: only the orchestrator moves it, after a human approved the tested branch. No push, no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
+- Never modify `master`: only the orchestrator moves it, after a human approved the tested branch. No push, no `gh` (only the orchestrator talks to GitHub), no rebase, no `reset --hard`. Single exception: the implementer, in conflict mode, may run `git merge master` **inside its own branch**.
 - End the final answer with a `VERDICT: <VALUE>` line (values defined by each agent). The orchestrator reads this line.
 - Keep it simple. Do exactly what the requirement asks, in the simplest way that works. Do not add behaviour, edge cases, options or abstractions it does not ask for.
 - Do not over-interpret. When a requirement is silent on a point, leave it unspecified rather than inventing a rule. If a point is truly ambiguous and blocks the work, ask (or report it) instead of guessing.

@@ -23,6 +23,8 @@ export interface Card {
   attempt?: string;
   /** file name of its last report */
   report?: string;
+  /** the URL of its pull request, when the product is on GitHub */
+  pullRequest?: string;
   /** what its branch changes, while it waits for your approval */
   changes?: Changes;
   /** the decision you took on the board for its branch, until it is applied */
