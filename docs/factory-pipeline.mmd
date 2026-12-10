@@ -2,7 +2,7 @@
 flowchart TD
     subgraph REQ["Requirement pipeline · the product: the git repository Claude Code runs in"]
         direction TB
-        NEW(["/sf:requirement new + need"]):::github -->|"creates the issue"| ISSUE(["/sf:requirement N → run or update<br/>GitHub: issue labeled factory"]):::github
+        NEW(["/sf:requirement new + need"]):::github -->|"creates the issue"| ISSUE(["/sf:requirement start N → run or update<br/>GitHub: issue labeled factory"]):::github
         ISSUE --> CHECK["1 · req-checker"]
         CHKONLY(["check"]):::entry --> CHECK
         CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main

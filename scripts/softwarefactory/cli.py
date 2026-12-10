@@ -36,7 +36,8 @@ Commands:
   reject  <branch | issue> "<comment>"    a human rejects it: the implementer fixes it from the
                                           comment, then test -> human validation again
   sync                                    on GitHub: end the pipelines whose pull request was merged
-                                          (then regression) or closed there
+                                          (then regression) or closed there, and give the open issues
+                                          to the dashboard
   regress                                 retest every merged requirement on master
   watch                                   poll for new/updated REQ-* branches and test them
                                           (a tested branch then waits for approve or reject)
@@ -303,10 +304,12 @@ def resume(app, saver, branch: str, thread_id: str, decision: str, comment: str 
 
 
 def sync(app, saver) -> str | None:
-    """Resumes the pipelines whose pull request was merged or closed on GitHub; None if there is none. Does
-    not wait for a running pipeline: the dashboard's decision runner calls it again and again."""
+    """Records the open issues for the dashboard, then resumes the pipelines whose pull request was merged or
+    closed on GitHub; None if there is none. Does not wait for a running pipeline: the dashboard's decision
+    runner calls it again and again."""
     if not github.repo():
         raise FactoryError("sync: the origin of the product is not on GitHub.")
+    board.record_issues(github.open_issues())
     results = []
     with pipeline_lock(wait=False) as locked:
         if not locked:

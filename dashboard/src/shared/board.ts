@@ -7,6 +7,7 @@ export type ColumnId = "todo" | "progress" | "review" | "approval" | "done";
 export type CardState = "running" | "waiting" | "stopped" | "idle";
 
 export interface Card {
+  /** REQ-012, or #12 for an issue of GitHub that no pipeline was started on */
   id: string;
   title: string;
   description: string;
@@ -23,6 +24,8 @@ export interface Card {
   attempt?: string;
   /** file name of its last report */
   report?: string;
+  /** the URL of its issue, for an issue that no pipeline was started on */
+  issue?: string;
   /** the URL of its pull request, when the product is on GitHub */
   pullRequest?: string;
   /** what its branch changes, while it waits for your approval */

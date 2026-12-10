@@ -7,7 +7,7 @@ it, since approve and reject need the agents and the git of the host. The decisi
 of the host started with the container, applies them, as "factory.sh approve|reject" would: in
 DECISIONS_DIR, <branch>.json waits for it, <branch>.applying is being applied, <branch>.error says why
 the orchestrator refused it, and .runner-<pid> is its heartbeat. When the product is on GitHub, it also
-runs "factory.sh sync" again and again, for the pull requests merged or closed there."""
+runs "factory.sh sync" again and again, for the open issues and the pull requests merged or closed there."""
 
 import hashlib
 import json

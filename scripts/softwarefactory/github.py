@@ -95,6 +95,11 @@ def check_issue(number: int) -> None:
         raise FactoryError(f"Issue #{number} does not have the label '{LABEL}'.")
 
 
+def open_issues() -> list[dict]:
+    return json.loads(gh("Cannot list the issues", "issue", "list", "--repo", repo(), "--label", LABEL,
+                         "--state", "open", "--limit", "500", "--json", "number,title,body,url"))
+
+
 def publish(branch: str, title: str, body: str) -> tuple[int, str]:
     """Pushes the branch. Returns the number and the URL of its pull request, opened if it has none."""
     _run(f"Cannot push {branch}", "git", "push", "--quiet", "origin", f"refs/heads/{branch}:refs/heads/{branch}")

@@ -8,5 +8,4 @@ title: Short requirement title
 
 ## Description
 
-What the software must do, from the user's point of view.
-Be factual and precise: inputs, outputs, rules, edge cases.
+What the software must do, from the user's point of view: in one or two sentences, only what was asked.

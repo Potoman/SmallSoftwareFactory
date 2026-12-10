@@ -37,6 +37,7 @@ The factory builds the software of the git repository you start Claude Code in, 
 gh repo create my-project --private --clone && cd my-project
 claude
 > /sf:requirement new The software is written in Rust.
+> /sf:requirement start 1
 ```
 
 Everything runs on your machine, when you ask for it: no GitHub Actions, no runner, no secret on GitHub.
@@ -53,8 +54,8 @@ A requirement starts as a GitHub issue labeled `factory`, and reaches `master` t
 
 ```
 /sf:requirement                       the open issues labeled "factory"
-/sf:requirement new <need>            create the issue of a need, then run the chain on it
-/sf:requirement 12                    run the chain on issue 12, up to its pull request
+/sf:requirement new <need>            create the issue of a need, and start nothing
+/sf:requirement start 12              run the chain on issue 12, up to its pull request
 /sf:requirement comment 12 <remarks>  send its pull request back to the implementer
 /sf:requirement accept 12             merge its pull request, then run the regression
 ```
@@ -62,7 +63,7 @@ A requirement starts as a GitHub issue labeled `factory`, and reaches `master` t
 ```mermaid
 flowchart TD
     N(["/sf:requirement new + your need"]) -->|creates the issue| I["GitHub issue 12, label factory"]
-    I -->|"/sf:requirement 12"| B["requirements/REQ-012-title.md<br/>written in the product, not committed"]
+    I -->|"/sf:requirement start 12"| B["requirements/REQ-012-title.md<br/>written in the product, not committed"]
     B --> C["1 · req-checker<br/>contradiction with another requirement?<br/>kind: feature or constraint"]
     C -->|CONFLICT| X1["Stop: contradictions reported,<br/>rewording suggested"]
     C -->|OK| D["2 · implementer<br/>branch REQ-012-title<br/>requirement + code + tests"]
@@ -79,9 +80,10 @@ flowchart TD
 ```
 
 1. **Write.** Describe the need in any language, in Claude Code with `new`, or on GitHub in an issue you
-   label `factory`. The skill writes the requirement in English from it, without adding anything, and leaves
-   it uncommitted. Its ID is the number of the issue: `REQ-012` for issue 12. A requirement has a title and a
-   description, and never says how to implement or test it.
+   label `factory`. Nothing starts yet: you can write several, even while the chain runs on another one, and
+   edit them on GitHub. `start` writes the requirement in English from the issue as it then is, without adding
+   anything, and leaves it uncommitted. Its ID is the number of the issue: `REQ-012` for issue 12. A requirement
+   has a title and a description, and never says how to implement or test it.
 2. **Check** (`req-checker`). It looks for a contradiction with the merged requirements and those in
    progress, and classifies the requirement:
    - `feature`: observable behaviour, implemented with code and tests;
@@ -109,8 +111,8 @@ A need that changes a requirement already merged follows the same chain: the ski
 keeps its ID, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
 
 If GitHub cannot be reached when the branch is published or merged, the branch keeps waiting for you: accept
-it again later. A pull request closed without being merged stops its pipeline: `/sf:requirement 12` takes up
-a branch that stopped.
+it again later. A pull request closed without being merged stops its pipeline: `/sf:requirement start 12`
+takes up a branch that stopped.
 
 ## Dashboard
 
@@ -124,7 +126,7 @@ until `/sf:dashboard stop`. Each requirement is a card in the column of its stag
 
 | Column | The requirement… |
 |---|---|
-| Todo | is written, and no pipeline runs on it |
+| Todo | is an open issue labeled `factory`, and no pipeline was started on it |
 | In progress | is checked by the `req-checker`, or implemented or fixed by the `implementer` |
 | In review (by the agents) | is tested by the `branch-tester`, or by the `regression-tester` once merged |
 | Waiting for approval (by you) | passed its test and waits for your validation |
@@ -132,7 +134,8 @@ until `/sf:dashboard stop`. Each requirement is a card in the column of its stag
 
 A card shows what happens to the requirement and for how long, its branch, the attempt of the candidate
 test and links to its last report and, on GitHub, to its pull request. A pipeline that stopped, because it failed or was killed, leaves its
-card in the column where it stopped, marked in red.
+card in the column where it stopped, marked in red. A new issue appears in Todo within a minute, as `#12`, and
+becomes `REQ-012` once started.
 
 A card waiting for your approval also lists the files its branch changes, with the lines added and
 removed, as `git diff --stat` does. A click on a file opens the whole diff of the branch at that file:
@@ -172,6 +175,7 @@ gh repo create sf-sandbox --private && mkdir -p test && cd test && git init
 git remote add origin git@github.com:<you>/sf-sandbox.git
 claude --plugin-dir ..
 > /sf:requirement new The software is written in Rust.
+> /sf:requirement start 1
 ```
 
 `--plugin-dir` loads the plugin from this folder for the session: edits are picked up at the next
@@ -189,7 +193,7 @@ repository (`--help` for the details):
 | `check <requirement>` | consistency check and classification only |
 | `test <branch>` | test, validation, merge and regression of an existing branch |
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline (on GitHub, the number of the issue will do for `<branch>`) |
-| `sync` | on GitHub: follow the pull requests merged or closed there |
+| `sync` | on GitHub: follow the pull requests merged or closed there, and give the open issues to the dashboard |
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
 | `dashboard [stop]` | start (or stop) the dashboard on <http://localhost:8085> (`--port N` for another port) |

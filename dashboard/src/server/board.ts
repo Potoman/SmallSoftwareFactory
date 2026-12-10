@@ -23,7 +23,17 @@ interface Status {
   max_attempts?: number;
   test_verdict?: string;
   report?: string;
+  /** the number of the issue that asks for it */
+  issue?: number;
   pr_url?: string;
+}
+
+/** An open issue of the product on GitHub, from <state>/board/issues.json (same file). */
+interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
 }
 
 interface Requirement {
@@ -132,15 +142,19 @@ export class BoardReader {
 
   async read(): Promise<Board> {
     const now = Date.now();
-    const [merged, changed, branches, statuses, decisions] = await Promise.all([
+    const [merged, changed, branches, statuses, issues, decisions] = await Promise.all([
       this.requirementBlobs(MAIN_BRANCH),
       this.changedRequirements(),
       this.unmergedBranches(),
       this.statuses(),
+      this.issues(),
       this.decisions.read(now),
     ]);
     const cards = new Map<ColumnId, Card[]>(COLUMNS.map((column) => [column.id, []]));
     const ids = new Set([...merged.keys(), ...changed.keys(), ...branches.keys()]);
+    // the issues that a card of a requirement stands for: the ID of a new requirement is the number of its
+    // issue, and an update has an issue of its own
+    const started = new Set([...ids].map((id) => Number(id.slice("REQ-".length))));
     for (const id of ids) {
       const status = statuses.get(id);
       const candidates = branches.get(id) ?? [];
@@ -151,6 +165,7 @@ export class BoardReader {
       const placement = place(status, pending, merged.has(id), now);
       if (!placement) continue;
       const running = placement.state === "running" || placement.state === "waiting";
+      if (status?.issue && (pending || running || status.state === "done")) started.add(status.issue);
       const attempt =
         status && (status.stage === "test" || status.stage === "fix") && status.max_attempts
           ? `${status.attempt}/${status.max_attempts}`
@@ -175,6 +190,17 @@ export class BoardReader {
         // a refusal older than the wait is about a former wait of the branch
         refused:
           waiting && refusal && Date.parse(refusal.at) >= Date.parse(placement.since ?? "") ? refusal.message : undefined,
+      });
+    }
+    for (const issue of issues.filter(({ number }) => !started.has(number))) {
+      cards.get("todo")!.push({
+        id: `#${issue.number}`,
+        title: issue.title,
+        description: issue.body.trim(),
+        update: false,
+        activity: "Not started",
+        state: "idle",
+        issue: issue.url,
       });
     }
     return {
@@ -275,6 +301,14 @@ export class BoardReader {
       if (id) branches.set(id, [...(branches.get(id) ?? []), name]);
     }
     return branches;
+  }
+
+  private async issues(): Promise<Issue[]> {
+    try {
+      return JSON.parse(await readFile(join(this.stateDir, "board", "issues.json"), "utf8")) as Issue[];
+    } catch {
+      return []; // the product is not on GitHub, or its issues were not read yet
+    }
   }
 
   private async statuses(): Promise<Map<string, Status>> {

@@ -1,5 +1,6 @@
 """Where each requirement stands in the factory, for the dashboard (dashboard/): one JSON file per
-requirement in BOARD_DIR, rewritten when its pipeline enters a stage, gets a report or ends.
+requirement in BOARD_DIR, rewritten when its pipeline enters a stage, gets a report or ends, and
+issues.json, the open issues of a product on GitHub, for those no pipeline was started on.
 
 While a pipeline runs, a heartbeat rewrites its file every HEARTBEAT seconds: the dashboard takes a
 running pipeline whose heartbeat stopped for one that was killed (it could not record its end)."""
@@ -15,7 +16,7 @@ from .settings import BOARD_DIR
 
 HEARTBEAT = 20
 # the fields of the graph state the dashboard shows
-STATE_FIELDS = ("command", "branch", "kind", "attempt", "max_attempts", "test_verdict", "pr_url")
+STATE_FIELDS = ("command", "branch", "kind", "attempt", "max_attempts", "test_verdict", "issue", "pr_url")
 
 _lock = threading.Lock()
 _status: dict = {}
@@ -26,13 +27,20 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _replace(name: str, value: dict | list) -> None:
+    BOARD_DIR.mkdir(parents=True, exist_ok=True)
+    partial = BOARD_DIR / f".{name}.{os.getpid()}"
+    partial.write_text(json.dumps(value, indent=2) + "\n")
+    os.replace(partial, BOARD_DIR / name)
+
+
 def _write() -> None:
     _status["beat"] = _now()
-    BOARD_DIR.mkdir(parents=True, exist_ok=True)
-    path = BOARD_DIR / f"{_status['id']}.json"
-    partial = path.with_name(f".{path.name}.{os.getpid()}")
-    partial.write_text(json.dumps(_status, indent=2) + "\n")
-    os.replace(partial, path)
+    _replace(f"{_status['id']}.json", _status)
+
+
+def record_issues(issues: list[dict]) -> None:
+    _replace("issues.json", issues)
 
 
 def _beat() -> None:

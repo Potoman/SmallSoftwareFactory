@@ -19,6 +19,6 @@ The pipeline itself (check, implement, test the candidate merge, human validatio
 The factory is changed directly in a Claude Code session in this repository:
 
 1. Work on a branch `factory-<summary>`. Follow the "Environment" section of `rules.md`, and write everything in English.
-2. Test the change in `test/` (ignored by git), a product repository of its own, whose `origin` is a private GitHub sandbox: `cd test && claude --plugin-dir ..`, then `/sf:requirement new …`. `README.md` says how to create it.
+2. Test the change in `test/` (ignored by git), a product repository of its own, whose `origin` is a private GitHub sandbox: `cd test && claude --plugin-dir ..`, then `/sf:requirement new …` and `/sf:requirement start …`. `README.md` says how to create it.
 3. When the change alters the pipeline, update `docs/factory-pipeline.mmd` and render `docs/factory-pipeline.svg` and `.png` (white background, scale 2) in a one-shot `minlag/mermaid-cli` container, at the version its first line records. Keep `README.md` in line.
 4. Show the user the full diff. Merge into `master` and push only once the user approves.
