@@ -53,7 +53,8 @@ follows it. Reports, saved pauses and where each requirement stands go to
 A requirement starts as a GitHub issue labeled `factory`, and reaches `master` through a pull request:
 
 ```
-/sf:requirement                       the open issues labeled "factory"
+/sf:requirement list                  the requirements: issue number, title, and open or merged
+/sf:requirement show 12               print issue 12
 /sf:requirement new <need>            create the issue of a need, and start nothing
 /sf:requirement start 12              run the chain on issue 12, up to its pull request
 /sf:requirement comment 12 <remarks>  send its pull request back to the implementer
@@ -103,8 +104,8 @@ flowchart TD
    comes back to you. The factory does not read a comment you write on GitHub itself.
 6. **Merge.** The pull request is merged with a merge commit, only if it is still the commit that was tested
    on top of the current `master`. Otherwise, a new candidate is built and tested first. You can also use the
-   Merge button of GitHub: the next `/sf:requirement`, or the dashboard within a minute while it runs, sees
-   it and runs the regression.
+   Merge button of GitHub: the next `start`, `comment` or `accept`, or the dashboard within a minute while it
+   runs, sees it and runs the regression.
 7. **Regression** (`regression-tester`). Every requirement on `master` is retested.
 
 A need that changes a requirement already merged follows the same chain: the skill edits its file, which
