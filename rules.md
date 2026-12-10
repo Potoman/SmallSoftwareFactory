@@ -43,7 +43,7 @@ A requirement that mixes both is rejected and must be split.
   - It says what is required, never how to test it: the agents decide, from its description, how to verify it.
   - ID: `REQ-` followed by at least 3 digits (`REQ-001`). Unique, never reused. When the product is on GitHub, it is the number of the issue that asked for the requirement (issue 12 → `REQ-012`), so the IDs do not follow one another.
   - A requirement is "merged" when its file is present on `master`. Until then it lives in its branch.
-  - A merged requirement is changed with `/sf:req-update <ID> <change>`. It keeps its ID and file name. It is never committed to `master` directly.
+  - A merged requirement is changed with `/sf:requirement new <change>`. It keeps its ID and file name. It is never committed to `master` directly.
 - **Branch**: `<ID>-<short-title-in-kebab-case>`, e.g. `REQ-001-email-login`. Only `[a-z0-9-]` after the ID.
 - **Tests**: every requirement is covered by automated tests whenever possible. Their name contains the lowercase ID (e.g. `tests/req_001_*.py`, `req-001.test.ts`).
 - **Main branch**: `master`.

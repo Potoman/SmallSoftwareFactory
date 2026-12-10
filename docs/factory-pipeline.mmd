@@ -2,9 +2,8 @@
 flowchart TD
     subgraph REQ["Requirement pipeline · the product: the git repository Claude Code runs in"]
         direction TB
-        ISSUE(["/sf:issues N → run or update<br/>GitHub: issue labeled factory"]):::github --> CHECK["1 · req-checker"]
-        NEW(["/sf:req-new → run"]) --> CHECK
-        UPD(["/sf:req-update → update"]) --> CHECK
+        NEW(["/sf:requirement new + need"]):::github -->|"creates the issue"| ISSUE(["/sf:requirement N → run or update<br/>GitHub: issue labeled factory"]):::github
+        ISSUE --> CHECK["1 · req-checker"]
         CHKONLY(["check"]):::entry --> CHECK
         CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main
         CHECK -->|"other, or no KIND"| S1["Stop: rejected"]:::stop
@@ -26,7 +25,7 @@ flowchart TD
         TESTER -->|"PASS"| HUMAN{{"4 · human validation<br/>pause, exit 3"}}:::human
         TESTER -->|"PASS, on GitHub"| PR["3bis · push the branch<br/>open or update its pull request"]:::github
         PR -->|"published, or GitHub error (exit 2)"| HUMAN
-        DECIDE(["approve / reject branch<br/>/sf:issues accept / comment N"]):::entry -->|"resume"| HUMAN
+        DECIDE(["approve / reject branch<br/>/sf:requirement accept / comment N"]):::entry -->|"resume"| HUMAN
         SYNC(["sync: pull request merged<br/>or closed on GitHub"]):::github -->|"resume"| HUMAN
         HUMAN -->|"closed on GitHub"| S7["Stop: pull request closed"]:::stop
         HUMAN -->|"approve, on GitHub,<br/>or merged there"| MPR["5 · merge the pull request<br/>local master follows"]:::github

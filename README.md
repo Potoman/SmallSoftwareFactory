@@ -15,8 +15,8 @@ of agents checks them, implements them, tests them and asks you before anything 
 - [uv](https://docs.astral.sh/uv/) (it installs the orchestrator's Python environment in `~/.cache/softwarefactory/`)
 - the `claude` CLI (Claude Code), logged in
 - Docker or Podman: every build and test runs in one-shot containers, nothing is installed on the host
-- for a product on GitHub: the [GitHub CLI](https://cli.github.com/) (`gh`), logged in with `gh auth login` (answer yes
-  when it offers to authenticate Git)
+- the [GitHub CLI](https://cli.github.com/) (`gh`), logged in with `gh auth login` (answer yes when it offers to
+  authenticate Git)
 
 ## Installation
 
@@ -31,47 +31,57 @@ To get the latest version: `claude plugin marketplace update softwarefactory`, t
 
 ## The product repository
 
-The factory builds the software of the git repository you start Claude Code in:
+The factory builds the software of the git repository you start Claude Code in, from its GitHub issues:
 
 ```bash
-mkdir my-project && cd my-project && git init
+gh repo create my-project --private --clone && cd my-project
 claude
-> /sf:req-new The software is written in Rust.
+> /sf:requirement new The software is written in Rust.
 ```
+
+Everything runs on your machine, when you ask for it: no GitHub Actions, no runner, no secret on GitHub.
 
 The product repository holds only its requirements (`requirements/REQ-*.md`) and the software the
-agents write for them: no file of the factory. The factory creates its initial commit if it has
-none. Reports, saved pauses and where each requirement stands go to
+agents write for them: no file of the factory. Create it empty: the factory makes its first commit, on
+`master`, which must be its default branch. From then on, `master` moves on GitHub only, and the local one
+follows it. Reports, saved pauses and where each requirement stands go to
 `~/.local/state/softwarefactory/<project>-<hash>/`.
 
-## Pipeline of `/sf:req-new`
+## Pipeline of `/sf:requirement`
 
-In Claude Code, describe the need in any language:
+A requirement starts as a GitHub issue labeled `factory`, and reaches `master` through a pull request:
 
 ```
-/sf:req-new When the software starts, it displays "Hello World !".
+/sf:requirement                       the open issues labeled "factory"
+/sf:requirement new <need>            create the issue of a need, then run the chain on it
+/sf:requirement 12                    run the chain on issue 12, up to its pull request
+/sf:requirement comment 12 <remarks>  send its pull request back to the implementer
+/sf:requirement accept 12             merge its pull request, then run the regression
 ```
 
 ```mermaid
 flowchart TD
-    A(["/sf:req-new + your need"]) --> B["requirements/REQ-xxx-title.md<br/>written in the product, not committed"]
+    N(["/sf:requirement new + your need"]) -->|creates the issue| I["GitHub issue 12, label factory"]
+    I -->|"/sf:requirement 12"| B["requirements/REQ-012-title.md<br/>written in the product, not committed"]
     B --> C["1 · req-checker<br/>contradiction with another requirement?<br/>kind: feature or constraint"]
     C -->|CONFLICT| X1["Stop: contradictions reported,<br/>rewording suggested"]
-    C -->|OK| D["2 · implementer<br/>branch REQ-xxx-title<br/>requirement + code + tests"]
+    C -->|OK| D["2 · implementer<br/>branch REQ-012-title<br/>requirement + code + tests"]
     D --> E["3 · candidate commit<br/>master + merge --no-ff"]
     E --> F["3 · branch-tester<br/>tests that exact commit"]
     F -->|FAIL or conflict| G["implementer fixes the branch<br/>(3 attempts by default)"]
     G --> E
-    F -->|PASS| H{{"4 · human validation<br/>full diff shown: merge?"}}
-    H -->|"refused + comment"| G
-    H -->|approved| I["5 · merge --ff-only<br/>master = the tested commit"]
-    I --> J["6 · regression-tester<br/>retests every requirement on master"]
+    F -->|PASS| P["push of the branch<br/>pull request: Closes #12"]
+    P --> H{{"4 · human validation<br/>full diff shown: merge?"}}
+    H -->|"/sf:requirement comment 12"| G
+    H -->|"/sf:requirement accept 12<br/>or the Merge button of GitHub"| M["5 · the pull request is merged<br/>the issue is closed"]
+    M --> J["6 · regression-tester<br/>retests every requirement on master"]
     J --> K(["Done"])
 ```
 
-1. **Write.** The skill finds the next free ID in the product, writes the requirement in English from
-   your sentence, without adding anything, and leaves it uncommitted. A requirement has a title and
-   a description, and never says how to implement or test it.
+1. **Write.** Describe the need in any language, in Claude Code with `new`, or on GitHub in an issue you
+   label `factory`. The skill writes the requirement in English from it, without adding anything, and leaves
+   it uncommitted. Its ID is the number of the issue: `REQ-012` for issue 12. A requirement has a title and a
+   description, and never says how to implement or test it.
 2. **Check** (`req-checker`). It looks for a contradiction with the merged requirements and those in
    progress, and classifies the requirement:
    - `feature`: observable behaviour, implemented with code and tests;
@@ -84,64 +94,23 @@ flowchart TD
    the branch, in a temporary worktree. The tester checks it against the requirement and runs the
    whole test suite. On a failure or a merge conflict, the implementer fixes the branch and it is
    tested again.
-5. **Validate.** The pipeline pauses (exit code 3). Claude shows you the full diff and the test result
-   and asks whether to merge:
-   - yes: the branch is approved (`factory.sh approve <branch>`);
-   - no, with a comment saying what to change (`factory.sh reject <branch> "<comment>"`). The
-     implementer applies it, the branch is tested again and comes back to you.
-
-   You can answer on the [dashboard](#dashboard) as well.
-6. **Merge.** `master` is fast-forwarded to the exact commit that was tested. If `master` moved in the
-   meantime, a new candidate is built and tested.
+5. **Validate.** The branch is pushed and the pipeline pauses (exit code 3). The pull request holds the
+   requirement, then each test report and each of your remarks as comments. Claude shows you the full diff
+   and the test result and asks whether to merge. Answer there, later with `accept` or `comment`, or on the
+   [dashboard](#dashboard). After your remarks, the implementer fixes the branch, which is tested again and
+   comes back to you. The factory does not read a comment you write on GitHub itself.
+6. **Merge.** The pull request is merged with a merge commit, only if it is still the commit that was tested
+   on top of the current `master`. Otherwise, a new candidate is built and tested first. You can also use the
+   Merge button of GitHub: the next `/sf:requirement`, or the dashboard within a minute while it runs, sees
+   it and runs the regression.
 7. **Regression** (`regression-tester`). Every requirement on `master` is retested.
 
-`/sf:req-update <ID> <change>` follows the same chain for a requirement already merged: it edits the file
-in place, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
+A need that changes a requirement already merged follows the same chain: the skill edits its file, which
+keeps its ID, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
 
-## A product on GitHub
-
-When the `origin` of the product is on github.com, requirements come from its issues and reach `master`
-through pull requests. Everything still runs on your machine, when you ask for it: no GitHub Actions, no
-runner, no secret on GitHub.
-
-```
-/sf:issues                       the open issues labeled "factory"
-/sf:issues 12                    run the chain on issue 12, up to its pull request
-/sf:issues comment 12 <remarks>  send its pull request back to the implementer
-/sf:issues accept 12             merge its pull request, then run the regression
-```
-
-```mermaid
-flowchart TD
-    I(["GitHub issue 12, label factory"]) -->|"/sf:issues 12"| R["requirements/REQ-012-title.md"]
-    N(["/sf:req-new + your need"]) -->|creates the issue| I
-    R --> C["1 · check, 2 · implement, 3 · test<br/>on your machine, as above"]
-    C -->|PASS| P["push of the branch<br/>pull request: Closes #12"]
-    P --> H{{"4 · human validation"}}
-    H -->|"/sf:issues comment 12"| F["implementer fixes the branch"]
-    F --> C
-    H -->|"/sf:issues accept 12"| M["5 · the pull request is merged<br/>the issue is closed"]
-    H -->|"Merge button of GitHub"| M
-    M --> G["6 · regression"]
-```
-
-- **Issue.** Write it in any language and label it `factory`. `/sf:req-new` and `/sf:req-update` create it for
-  you, then run the chain at once. The ID of a new requirement is the number of its issue: `REQ-012` for
-  issue 12. An update keeps the ID of its requirement.
-- **Requirement.** It is still a file of `requirements/`, committed on the branch with the code and the tests:
-  the agents read the requirements there, not in the issues.
-- **Pull request.** The branch is pushed once it passed its test. The pull request holds the requirement, then
-  each test report and each of your remarks as comments. A comment you write on GitHub itself is not read
-  by the factory: use `/sf:issues comment`, or the dashboard.
-- **Merge.** `accept` merges it with a merge commit, only if it is still the commit that was tested on top of
-  the current `master`. Otherwise it is tested again first. You can also use the button of GitHub: the next
-  `/sf:issues`, or the dashboard within a minute while it runs, sees it and runs the regression. A pull
-  request closed without being merged stops its pipeline, and `/sf:issues 12` takes it up again.
-- **`master`** moves on GitHub only, and the local one follows it. It must be the default branch of the
-  repository. An empty repository is fine: the factory pushes the first `master`.
-
-If GitHub cannot be reached when the branch is published or merged, the branch keeps waiting for you:
-accept it again later.
+If GitHub cannot be reached when the branch is published or merged, the branch keeps waiting for you: accept
+it again later. A pull request closed without being merged stops its pipeline: `/sf:requirement 12` takes up
+a branch that stopped.
 
 ## Dashboard
 
@@ -196,16 +165,14 @@ once you approved its full diff. Products are not touched: the new rules apply t
 requirements.
 
 To try the factory as it is on disk, without installing it, use the `test/` folder (ignored by git),
-a product repository of its own:
+a product repository of its own, with a private GitHub repository made for that as its `origin`:
 
 ```bash
-mkdir -p test && cd test && git init
+gh repo create sf-sandbox --private && mkdir -p test && cd test && git init
+git remote add origin git@github.com:<you>/sf-sandbox.git
 claude --plugin-dir ..
-> /sf:req-new The software is written in Rust.
+> /sf:requirement new The software is written in Rust.
 ```
-
-Without an `origin`, `test/` tries the factory without GitHub. To try it with GitHub, give it a private
-repository made for that as its `origin`.
 
 `--plugin-dir` loads the plugin from this folder for the session: edits are picked up at the next
 start, or with `/reload-plugins`.
@@ -227,7 +194,8 @@ repository (`--help` for the details):
 | `watch` | test new or updated `REQ-*` branches as they appear |
 | `dashboard [stop]` | start (or stop) the dashboard on <http://localhost:8085> (`--port N` for another port) |
 
-On GitHub, `run` and `update` need the issue: `--issue 12`.
+On GitHub, `run` and `update` need the issue: `--issue 12`. In a repository whose `origin` is not on GitHub, these
+commands work without an issue nor a pull request: `approve` merges the branch into the local `master`.
 
 The pipelines of a product run one at a time, since they work in its checkout: a command started while
 another one runs waits for it to end.
@@ -240,7 +208,7 @@ then still waits for your validation), `3` waiting for your validation.
 | Path | Content |
 |---|---|
 | `.claude-plugin/` | the plugin manifest (`sf`) and its marketplace (`softwarefactory`) |
-| `skills/` | `/sf:req-new`, `/sf:req-update`, `/sf:issues`, `/sf:dashboard` |
+| `skills/` | `/sf:requirement`, `/sf:dashboard` |
 | `.claude/agents/` | the agents run by the orchestrator: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
 | `rules.md` | the rules every agent follows |
 | `CLAUDE.md` | how to develop the factory itself |
