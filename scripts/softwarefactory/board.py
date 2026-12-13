@@ -15,6 +15,7 @@ from pathlib import Path
 from .settings import BOARD_DIR
 
 HEARTBEAT = 20
+REPLACE_ATTEMPTS = 20
 # the fields of the graph state the dashboard shows
 STATE_FIELDS = ("command", "branch", "kind", "attempt", "max_attempts", "test_verdict", "issue", "pr_url")
 
@@ -31,7 +32,15 @@ def _replace(name: str, value: dict | list) -> None:
     BOARD_DIR.mkdir(parents=True, exist_ok=True)
     partial = BOARD_DIR / f".{name}.{os.getpid()}"
     partial.write_text(json.dumps(value, indent=2) + "\n")
-    os.replace(partial, BOARD_DIR / name)
+    # on Windows, replacing a file fails while another process, such as the dashboard, has it open
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(partial, BOARD_DIR / name)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.05)
 
 
 def _write() -> None:

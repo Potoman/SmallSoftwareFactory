@@ -320,8 +320,8 @@ def resume(app, saver, branch: str, thread_id: str, decision: str, comment: str 
 
 def sync(app, saver) -> str | None:
     """Records the open issues for the dashboard, then resumes the pipelines whose pull request was merged or
-    closed on GitHub; None if there is none. Does not wait for a running pipeline: the dashboard's decision
-    runner calls it again and again."""
+    closed on GitHub; None if there is none. Does not wait for a running pipeline: the dashboard calls it again
+    and again."""
     if not github.repo():
         raise FactoryError("sync: the origin of the product is not on GitHub.")
     board.record_issues(github.open_issues())

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -95,13 +96,27 @@ def start(port: int) -> None:
         )
     for _ in range(50):
         if server.poll() is not None:
-            raise FactoryError(f"The dashboard did not start (is port {port} in use?). See {LOG}.")
-        if served_by(port) == server.pid:
+            raise FactoryError(f"The dashboard did not start{in_use_hint(port)}. See {LOG}.")
+        # the pid the server recorded, not server.pid: on Windows, the python.exe of a virtual environment is
+        # a launcher that runs the interpreter in a child process
+        pid = (recorded(port) or {}).get("pid")
+        if pid and served_by(port) == pid:
             ok(f"Dashboard of {PRODUCT}: http://localhost:{port}")
             info(f"It runs until you stop it: {stop_hint(port)}")
             return
         time.sleep(0.2)
     raise FactoryError(f"The dashboard does not answer on port {port}. See {LOG}.")
+
+
+def in_use_hint(port: int) -> str:
+    """Why the port may be taken: the factory ran its dashboard in a container before, and that container
+    outlives an update of the factory."""
+    former = f"sf-dashboard-{port}"
+    for engine in filter(None, (shutil.which("docker"), shutil.which("podman"))):
+        if subprocess.run([engine, "container", "inspect", former], capture_output=True).returncode == 0:
+            return (f": port {port} is taken by the dashboard of a former version of the factory, "
+                    f"stop it with {Path(engine).stem} rm -f {former}")
+    return f" (is port {port} in use?)"
 
 
 def recorded(port: int) -> dict | None:
@@ -408,8 +423,11 @@ def serve(port: int) -> None:
     def work() -> None:
         syncing = Syncing()
         while not stopping.is_set():
-            dashboard.decisions.step()
-            syncing.step()
+            try:
+                dashboard.decisions.step()
+                syncing.step()
+            except Exception as exc:  # noqa: BLE001 - one failed round must not stop the decisions for good
+                log(f"error in the decisions loop: {exc!r}")
             stopping.wait(POLL_SECONDS)
 
     threading.Thread(target=work, name="decisions", daemon=True).start()
