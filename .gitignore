@@ -8,6 +8,5 @@
 .claude/settings.local.json
 CLAUDE.local.md
 
-# Dashboard dependencies and build, when built outside its image
+# Dashboard dependencies, to build its page (dashboard/dist/ is committed)
 /dashboard/node_modules/
-/dashboard/dist/

@@ -17,7 +17,6 @@ PRODUCT_ID = f"{PRODUCT.name}-{hashlib.sha256(str(PRODUCT).encode()).hexdigest()
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "softwarefactory" / PRODUCT_ID
 REPORT_DIR = STATE_DIR / "reports"
 BOARD_DIR = STATE_DIR / "board"
-DECISIONS_DIR = STATE_DIR / "decisions"
 LOCK_FILE = STATE_DIR / "pipeline.lock"
 TESTED_FILE = STATE_DIR / "tested.txt"
 CHECKPOINTS_FILE = STATE_DIR / "checkpoints.sqlite"

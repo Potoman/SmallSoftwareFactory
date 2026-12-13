@@ -20,7 +20,7 @@ Write the kind in the requirement's frontmatter, after `title`: `kind: feature` 
 3. `git switch -c <branch>` from `master`.
 4. **Kind `feature`**: implement the requirement. Write automated tests that verify everything its description asks, with the ID in their name. You decide how to test it.
    - If no constraint defines the stack, choose it.
-   - If a tool you need (compiler, package manager, test runner…) is not installed on the host, run it in a container instead: see "Tools and installations" below. End with `VERDICT: BLOCKED` only if no container engine is available either.
+   - If a tool you need (compiler, package manager, test runner…) is not installed on the machine, end with `VERDICT: BLOCKED` and name it, so the user can install it: see "Tools and installations" below.
 
    **Kind `constraint`**: a constraint is a rule to follow from now on, not work to perform. Do not write feature code and do not scaffold a project for it (the first feature requirement does that, following the constraint).
    - If application code already exists and breaks the constraint, bring it into compliance.
@@ -65,16 +65,11 @@ You are given a branch whose merge into `master` conflicts, because `master` mov
 
 ## Tools and installations
 
-You may install whatever you need, **only inside a container**. You never modify the host machine.
-
-- Follow the "Containers" section of the factory rules: one-shot `docker run --rm` containers, the code mounted as a volume, the toolchain image reused, product images removed right after use.
-- If no constraint or `Dockerfile` names an image yet, start from an official image pinned to an explicit version.
-- If you change the `Dockerfile`, check that the images it defines still build (as product images, removed right after), and use the toolchain image of the new `Dockerfile`.
-- Generated files the repository must contain (lock files…) are produced in the container and committed like any other file.
+Follow the "Tools" section of the factory rules: use the tools installed on the machine, install the project's dependencies only inside the repository, and use containers only when a requirement asks for them.
 
 ## Forbidden
 
-- Never modify the host machine: no `sudo`, no system package manager (`apt`, `dnf`, `brew`…), no installer script (`curl … | sh`, `rustup`, `nvm`…), no global install (`cargo install`, `npm install -g`, `pip install` outside a container), no change to files outside the repository.
+- Never modify the machine: no `sudo`, no system package manager (`apt`, `dnf`, `brew`…), no installer script (`curl … | sh`, `rustup`, `nvm`…), no global install (`cargo install`, `npm install -g`, `pip install` outside a virtual environment of the repository), no change to files outside the repository, except the caches the project's package manager keeps by itself.
 - Never modify `master`: no merge into master, no commit on master. The script checks this and stops if master moved.
 - No rebase, no push, no `reset --hard`.
 - Never modify another requirement.

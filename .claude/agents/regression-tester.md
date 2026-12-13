@@ -17,7 +17,7 @@ For a **constraint**, a check that can only run once application code exists (bu
 
 ## Steps
 
-Run the project's tools in containers, as the "Containers" section of the factory rules says: one-shot `docker run --rm` containers with the code of your worktree mounted, the toolchain image reused, product images built from your worktree and removed right after the check. Never install anything on the host. Leave no container and no product image behind.
+Run the project's tools as the "Tools" section of the factory rules says: those installed on the machine, and containers only when a requirement asks for them. Never install anything on the machine.
 
 1. List the merged requirements: every `requirements/REQ-*.md`, excluding `_TEMPLATE.md`. If there is none, there is nothing to regress: answer `VERDICT: PASS`.
 2. Read the factory rules and the constraint requirements to find the test command, then run the whole automated test suite, if one exists.

@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "vite build",
-    "start": "node src/server/main.ts"
+    "build": "vite build"
   },
   "dependencies": {
     "react": "^19.3.1",

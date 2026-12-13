@@ -11,8 +11,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from . import board, dashboard, github
-from .console import FactoryError, error, info, ko, ok, step
-from .containers import cleanup_images
+from .console import FactoryError, error, info, ko, ok
 from .gitops import (
     assert_main_ready, branch_exists, git, git_ok, pending_branches, req_id,
 )
@@ -333,7 +332,6 @@ def watch(app, saver, opts: dict) -> None:
                 continue
             start(app, saver, {"command": "test", "target": branch, "branch": branch, "attempt": 1, "stale": 0,
                                "max_attempts": opts["max_attempts"], "permission_mode": opts["permission_mode"]})
-            cleanup_images()
         time.sleep(opts["interval"])
 
 
@@ -356,11 +354,11 @@ def main(argv: list[str]) -> int:
         if opts["command"] == "dashboard":
             run_dashboard(opts)
             return 0
-        if opts["command"] == "decisions":
-            # not for a human: started with each dashboard container, see dashboard.serve_decisions
-            if not re.fullmatch(r"[0-9a-f]{12,64}", opts["target"]) or opts["comment"]:
+        if opts["command"] == "serve-dashboard":
+            # not for a human: the dashboard's server, started by "dashboard", see dashboard.start
+            if opts["target"] or opts["comment"]:
                 raise UsageError
-            dashboard.serve_decisions(opts["target"])
+            dashboard.serve(opts["port"])
             return 0
         check_environment()
         state = initial_state(opts)
@@ -385,8 +383,6 @@ def main(argv: list[str]) -> int:
     except KeyboardInterrupt:
         return 130
 
-    step("Cleanup of the factory's container images")
-    cleanup_images()
     if result == DONE:
         ok("Done.")
         return 0

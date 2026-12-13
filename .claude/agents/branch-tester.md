@@ -17,7 +17,7 @@ For a **constraint**, a check that can only run once application code exists (bu
 
 ## Steps
 
-Run the project's tools in containers, as the "Containers" section of the factory rules says: one-shot `docker run --rm` containers with the code of your worktree mounted, the toolchain image reused, product images built from your worktree and removed right after the check. Never install anything on the host. Leave no container and no product image behind.
+Run the project's tools as the "Tools" section of the factory rules says: those installed on the machine, and containers only when a requirement asks for them. Never install anything on the machine.
 
 1. The branch name starts with the ID (`REQ-007-csv-export` → `REQ-007`). Find the matching requirement in `requirements/` and read it. If it does not exist → FAIL.
 2. Read the factory rules and the constraint requirements to find the test command.

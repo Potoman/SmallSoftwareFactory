@@ -1,293 +1,418 @@
-"""Starts and stops the dashboard (dashboard/), a board of the product's requirements served on
-localhost by a container. The container reads the product and its runtime state (STATE_DIR), both
-mounted read-only, and keeps running once started: it is removed when it is stopped.
+"""The dashboard: a board of the product's requirements, served on localhost by a process of its own that
+keeps running once started, until it is stopped. Its page (dashboard/dist/) is built from dashboard/src/
+and committed: nothing is built when it starts.
 
-The only thing the container writes is a decision taken on the board, in DECISIONS_DIR: it cannot apply
-it, since approve and reject need the agents and the git of the host. The decision runner, a process
-of the host started with the container, applies them, as "factory.sh approve|reject" would: in
-DECISIONS_DIR, <branch>.json waits for it, <branch>.applying is being applied, <branch>.error says why
-the orchestrator refused it, and .runner-<pid> is its heartbeat. When the product is on GitHub, it also
-runs "factory.sh sync" again and again, for the open issues and the pull requests merged or closed there."""
+A decision taken on the board is applied by the server, as "factory.sh approve|reject" would, one at a
+time. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open issues
+and the pull requests merged or closed there."""
 
-import hashlib
 import json
 import os
-import shutil
+import re
+import secrets
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
 import urllib.request
-from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from . import github
+from .board_view import BoardReader
 from .console import FactoryError, info, ok
-from .settings import BRANCH_PATTERN, DECISIONS_DIR, PRODUCT, ROOT, STATE_DIR
+from .settings import BRANCH_PATTERN, PRODUCT, REPORT_DIR, ROOT, STATE_DIR
 
-SOURCE = ROOT / "dashboard"
-LABEL = "sf.dashboard=1"
+PAGE = ROOT / "dashboard" / "dist"
 DEFAULT_PORT = 8085
-RUNNER_LOG = STATE_DIR / "decisions.log"
-RUNNER_LOG_MAX_BYTES = 5_000_000
-SYNC_OUTPUT = DECISIONS_DIR / f".sync-{os.getpid()}.output"
+# one file per port, whatever the product: <port>.json, with the pid of its server and the token that stops it
+SERVERS_DIR = STATE_DIR.parent / "dashboards"
+LOG = STATE_DIR / "dashboard.log"
+LOG_MAX_BYTES = 5_000_000
 POLL_SECONDS = 2
 SYNC_SECONDS = 60
-# a runner silent for longer is dead (dashboard/src/server/decisions.ts)
-RUNNER_TIMEOUT_SECONDS = 10
 EXIT_REFUSED = 2
-
-
-def engine() -> str:
-    found = shutil.which("docker") or shutil.which("podman")
-    if not found:
-        raise FactoryError("The dashboard runs in a container: Docker or Podman is required.")
-    return found
-
-
-def image_tag() -> str:
-    """Tagged with a hash of its sources, so that the image is built once per version of the factory."""
-    digest = hashlib.sha256()
-    for path in sorted(SOURCE.rglob("*")):
-        relative = path.relative_to(SOURCE)
-        if path.is_file() and relative.parts[0] not in ("node_modules", "dist"):
-            digest.update(str(relative).encode() + b"\0" + path.read_bytes())
-    return f"sf-dashboard:{digest.hexdigest()[:12]}"
-
-
-def container_name(port: int) -> str:
-    return f"sf-dashboard-{port}"
-
-
-def stop_hint(port: int) -> str:
-    return "factory.sh dashboard stop" + ("" if port == DEFAULT_PORT else f" --port {port}")
-
-
-def start(port: int) -> None:
-    """Replaces the dashboard already served on this port, whatever its product."""
-    docker = engine()
-    subprocess.run([docker, "rm", "-f", container_name(port)], capture_output=True)
-    tag = image_tag()
-    if subprocess.run([docker, "image", "inspect", tag], capture_output=True).returncode != 0:
-        info(f"Building the dashboard image {tag} (once per version of the factory)...")
-        if subprocess.run([docker, "build", "--label", LABEL, "-t", tag, str(SOURCE)]).returncode != 0:
-            raise FactoryError("Cannot build the dashboard image.")
-        previous = subprocess.run(
-            [docker, "images", "--filter", f"label={LABEL}", "--format", "{{.Repository}}:{{.Tag}}"],
-            capture_output=True, text=True,
-        ).stdout.split()
-        for ref in previous:
-            if ref != tag and "<none>" not in ref:
-                # fails, and keeps the image, while a dashboard on another port still uses it
-                subprocess.run([docker, "rmi", ref], capture_output=True)
-    DECISIONS_DIR.mkdir(parents=True, exist_ok=True)
-    # the container runs as the user, to write in DECISIONS_DIR
-    user = ["--user", f"{os.getuid()}:{os.getgid()}"]
-    if Path(docker).name == "podman":
-        user.insert(0, "--userns=keep-id")
-    run = subprocess.run(
-        [docker, "run", "-d", "--rm", "--init", "--name", container_name(port), *user,
-         "--label", LABEL,
-         "-p", f"127.0.0.1:{port}:{DEFAULT_PORT}",
-         "-v", f"{PRODUCT}:/product:ro", "-v", f"{STATE_DIR}:/state:ro", "-v", f"{DECISIONS_DIR}:/state/decisions",
-         "-e", f"SF_PRODUCT_NAME={PRODUCT.name}", tag],
-        capture_output=True, text=True,
-    )
-    if run.returncode != 0:
-        raise FactoryError(f"Cannot start the dashboard:\n{run.stderr.strip()}")
-    wait_until_served(port)
-    start_runner(run.stdout.strip())
-    ok(f"Dashboard of {PRODUCT}: http://localhost:{port}")
-    info(f"It runs until you stop it: {stop_hint(port)}")
-
-
-def wait_until_served(port: int) -> None:
-    no_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for _ in range(50):
-        try:
-            no_proxy.open(f"http://localhost:{port}/api/board", timeout=1).close()
-            return
-        except OSError:
-            time.sleep(0.2)
-    raise FactoryError(f"The dashboard does not answer on port {port}.")
-
-
-def stop(port: int) -> None:
-    """Its decision runner ends by itself, once the decision it applies, if any, is applied."""
-    docker = engine()
-    # checked first: rm -f succeeds as well when there is no such container
-    if subprocess.run([docker, "container", "inspect", container_name(port)], capture_output=True).returncode != 0:
-        info(f"No dashboard was running on port {port}.")
-        return
-    subprocess.run([docker, "rm", "-f", container_name(port)], capture_output=True)
-    ok(f"Dashboard on port {port} stopped.")
-
-
-# ---------------------------------------------------------------- decision runner
-
-@dataclass
-class Applying:
-    process: subprocess.Popen
-    branch: str
-    kind: str
-    file: Path
-    output: Path
-
-
-def pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
+MAX_COMMENT_LENGTH = 20_000
+MAX_BODY_BYTES = 64 * 1024
+# Only requests made to localhost are served: a web page cannot read the board by pointing a domain of its
+# own at this address (DNS rebinding).
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
+REPORT_PATH = re.compile(r"^/reports/([\w.-]+\.md)$", re.ASCII)
+TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
+TEXT = "text/plain; charset=utf-8"
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def write_json(path: Path, value: dict) -> None:
-    partial = path.with_name(f".{path.name}.partial")
-    partial.write_text(json.dumps(value))
-    os.replace(partial, path)
-
-
-def start_runner(container: str) -> None:
-    """One runner per dashboard container: it ends with it. Its session is its own, so that it outlives
-    this command and the Claude Code session that ran it."""
-    if RUNNER_LOG.exists() and RUNNER_LOG.stat().st_size > RUNNER_LOG_MAX_BYTES:
-        os.replace(RUNNER_LOG, RUNNER_LOG.with_suffix(".log.old"))
-    with RUNNER_LOG.open("a") as log:
-        subprocess.Popen(
-            [sys.executable, "-m", "softwarefactory", "decisions", container],
-            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-        )
-
-
-def running(docker: str, container: str) -> bool:
-    inspect = subprocess.run([docker, "container", "inspect", "--format", "{{.State.Running}}", container],
-                             capture_output=True, text=True)
-    return inspect.returncode == 0 and inspect.stdout.strip() == "true"
-
-
 def log(text: str) -> None:
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}", flush=True)
 
 
-def take(pending: Path) -> Applying | None:
-    """Starts "factory.sh approve|reject" for a decision. Its file is renamed first: of two runners
-    (two dashboards of the product), only one takes it."""
-    branch = pending.stem
-    file = pending.with_suffix(".applying")
-    try:
-        os.rename(pending, file)
-    except FileNotFoundError:
-        return None
-    try:
-        decision = json.loads(file.read_text())
-        kind, comment = decision["decision"], decision.get("comment", "").strip()
-    except (OSError, ValueError, KeyError, AttributeError):
-        decision, kind, comment = {}, "", ""
-    if not BRANCH_PATTERN.match(branch) or kind not in ("approve", "reject") or (kind == "reject" and not comment):
-        log(f"{branch}: invalid decision ignored")
-        file.unlink(missing_ok=True)
-        return None
-    output = DECISIONS_DIR / f".{branch}.output"
-    with output.open("w") as stream:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "softwarefactory", kind, branch, *([comment] if kind == "reject" else [])],
-            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+def stop_hint(port: int) -> str:
+    return "factory.sh dashboard stop" + ("" if port == DEFAULT_PORT else f" --port {port}")
+
+
+def server_file(port: int) -> Path:
+    return SERVERS_DIR / f"{port}.json"
+
+
+def detached() -> dict:
+    """Popen options for a process that outlives this command and the Claude Code session that ran it."""
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+# ---------------------------------------------------------------- start and stop
+
+def start(port: int) -> None:
+    """Replaces the dashboard already served on this port, whatever its product."""
+    if not (PAGE / "index.html").is_file():
+        raise FactoryError(f"The dashboard page is missing: {PAGE} (see the Dashboard section of README.md).")
+    stop(port, quiet=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if LOG.exists() and LOG.stat().st_size > LOG_MAX_BYTES:
+        os.replace(LOG, LOG.with_suffix(".log.old"))
+    with LOG.open("a", encoding="utf-8") as stream:
+        server = subprocess.Popen(
+            [sys.executable, "-m", "softwarefactory", "serve-dashboard", "--port", str(port)],
+            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, **detached(),
         )
-    write_json(file, {**decision, "pid": process.pid})
-    log(f"{branch}: {kind} started (pid {process.pid})")
-    return Applying(process, branch, kind, file, output)
+    for _ in range(50):
+        if server.poll() is not None:
+            raise FactoryError(f"The dashboard did not start (is port {port} in use?). See {LOG}.")
+        if served_by(port) == server.pid:
+            ok(f"Dashboard of {PRODUCT}: http://localhost:{port}")
+            info(f"It runs until you stop it: {stop_hint(port)}")
+            return
+        time.sleep(0.2)
+    raise FactoryError(f"The dashboard does not answer on port {port}. See {LOG}.")
 
 
-def finish(applying: Applying) -> None:
-    """A decision the orchestrator refused (exit code 2) is reported on its card; the outcome of the
-    others is on the board already."""
-    code = applying.process.wait()
-    text = applying.output.read_text(errors="replace") if applying.output.exists() else ""
-    log(f"{applying.branch}: exit code {code}\n{text}")
-    if code == EXIT_REFUSED:
-        lines = [line for line in text.splitlines() if line.strip()]
-        errors = [line.removeprefix("ERROR: ") for line in lines if line.startswith("ERROR: ")]
-        message = "\n".join(errors or lines[-15:]) or f"factory.sh {applying.kind} stopped with exit code {code}."
-        write_json(DECISIONS_DIR / f"{applying.branch}.error", {"at": now(), "message": message})
-    applying.output.unlink(missing_ok=True)
-    applying.file.unlink(missing_ok=True)
-
-
-def start_sync() -> subprocess.Popen:
-    with SYNC_OUTPUT.open("w") as stream:
-        return subprocess.Popen([sys.executable, "-m", "softwarefactory", "sync"],
-                                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
-
-
-def finish_sync(code: int, previous: str) -> str:
-    """Logs what sync did, once: its first line only names the product, and an error (GitHub out of reach)
-    comes back at each call."""
-    text = SYNC_OUTPUT.read_text(errors="replace")
-    SYNC_OUTPUT.unlink(missing_ok=True)
-    if len(text.splitlines()) > 1 and text != previous:
-        log(f"sync: exit code {code}\n{text}")
-    return text
-
-
-def forget_dead(current: Applying | None) -> None:
-    """What a runner that was killed left: its heartbeat, and its decisions once their process is over."""
-    for file in DECISIONS_DIR.glob("*.applying"):
-        if current and file == current.file:
-            continue
-        try:
-            pid = json.loads(file.read_text())["pid"]
-        except (OSError, ValueError, KeyError):
-            pid = 0
-        if not pid or not pid_alive(pid):
-            file.unlink(missing_ok=True)
-    for file in DECISIONS_DIR.glob(".runner-*"):
-        pid = file.name.removeprefix(".runner-")
-        if pid.isdigit() and not pid_alive(int(pid)):
-            file.unlink(missing_ok=True)
-
-
-def serve_decisions(container: str) -> None:
-    """The decision runner of a dashboard container: while it runs, applies the decisions taken on the
-    dashboards of the product, one at a time, and follows its pull requests. Once the container is gone,
-    it ends as soon as what it runs, if anything, is over."""
-    docker = engine()
-    DECISIONS_DIR.mkdir(parents=True, exist_ok=True)
-    heartbeat = DECISIONS_DIR / f".runner-{os.getpid()}"
-    log(f"decision runner {os.getpid()} started for {PRODUCT}, container {container[:12]}")
-    current: Applying | None = None
-    syncing: subprocess.Popen | None = None
-    synced, sync_text = 0.0, ""
+def recorded(port: int) -> dict | None:
     try:
-        while True:
-            served = running(docker, container)
-            if served:
-                write_json(heartbeat, {"pid": os.getpid(), "beat": now()})
+        return json.loads(server_file(port).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def served_by(port: int) -> int | None:
+    """The pid of the factory's dashboard that answers on this port, if one does."""
+    no_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with no_proxy.open(f"http://localhost:{port}/api/server", timeout=1) as response:
+            return int(json.loads(response.read())["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def stop(port: int, quiet: bool = False) -> None:
+    """A decision being applied goes on to its end: it runs in a process of its own."""
+    server = recorded(port)
+    if not server or served_by(port) != server.get("pid"):
+        server_file(port).unlink(missing_ok=True)
+        if not quiet:
+            info(f"No dashboard was running on port {port}.")
+        return
+    request = urllib.request.Request(f"http://localhost:{port}/api/stop", method="POST",
+                                     headers={"X-SF-Token": server["token"]})
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5).close()
+    except (OSError, urllib.error.HTTPError) as exc:
+        raise FactoryError(f"Cannot stop the dashboard on port {port}: {exc}") from None
+    for _ in range(50):
+        if served_by(port) is None:
+            break
+        time.sleep(0.1)
+    if not quiet:
+        ok(f"Dashboard on port {port} stopped.")
+
+
+# ---------------------------------------------------------------- decisions
+
+class Decisions:
+    """The decisions taken on the board, by branch, until they are applied, and the last one the
+    orchestrator refused. Applied one at a time, in the order they were taken."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.taken: dict[str, dict] = {}
+        self.refused: dict[str, dict] = {}
+        self.current: tuple[str, subprocess.Popen, Path] | None = None
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {"taken": {branch: {"decision": taken["decision"], "state": taken["state"]}
+                              for branch, taken in self.taken.items()},
+                    "refused": dict(self.refused)}
+
+    def record(self, branch: str, decision: str, comment: str) -> bool:
+        """False if a decision is recorded for the branch already."""
+        with self.lock:
+            if branch in self.taken:
+                return False
+            self.refused.pop(branch, None)
+            self.taken[branch] = {"decision": decision, "comment": comment, "state": "pending"}
+            return True
+
+    def step(self) -> None:
+        """Ends the decision applied, if its process is over, then starts the next one."""
+        with self.lock:
+            if self.current and self.current[1].poll() is not None:
+                self.finish(*self.current)
+                self.current = None
+            if not self.current:
+                branch = next((branch for branch, taken in self.taken.items() if taken["state"] == "pending"), None)
+                if branch:
+                    self.current = self.apply(branch, self.taken[branch])
+
+    def apply(self, branch: str, taken: dict) -> tuple[str, subprocess.Popen, Path]:
+        kind = taken["decision"]
+        output = STATE_DIR / f".{branch}.output"
+        with output.open("w", encoding="utf-8") as stream:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "softwarefactory", kind, branch, *([taken["comment"]] if kind == "reject" else [])],
+                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+            )
+        taken["state"] = "applying"
+        log(f"{branch}: {kind} started (pid {process.pid})")
+        return branch, process, output
+
+    def finish(self, branch: str, process: subprocess.Popen, output: Path) -> None:
+        """A decision the orchestrator refused (exit code 2) is reported on its card; the outcome of the
+        others is on the board already."""
+        kind, code = self.taken[branch]["decision"], process.returncode
+        text = output.read_text(encoding="utf-8", errors="replace") if output.exists() else ""
+        log(f"{branch}: exit code {code}\n{text}")
+        if code == EXIT_REFUSED:
+            lines = [line for line in text.splitlines() if line.strip()]
+            errors = [line.removeprefix("ERROR: ") for line in lines if line.startswith("ERROR: ")]
+            message = "\n".join(errors or lines[-15:]) or f"factory.sh {kind} stopped with exit code {code}."
+            self.refused[branch] = {"at": now(), "message": message}
+        output.unlink(missing_ok=True)
+        del self.taken[branch]
+
+
+class Syncing:
+    """factory.sh sync every SYNC_SECONDS, when the product is on GitHub."""
+
+    def __init__(self):
+        self.output = STATE_DIR / f".sync-{os.getpid()}.output"
+        self.process: subprocess.Popen | None = None
+        self.ended = 0.0
+        self.previous = ""
+
+    def step(self) -> None:
+        if self.process and self.process.poll() is not None:
+            self.finish(self.process.returncode)
+            self.process, self.ended = None, time.monotonic()
+        if not self.process and time.monotonic() - self.ended >= SYNC_SECONDS and github.repo():
+            with self.output.open("w", encoding="utf-8") as stream:
+                self.process = subprocess.Popen([sys.executable, "-m", "softwarefactory", "sync"],
+                                                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream,
+                                                stderr=subprocess.STDOUT)
+
+    def finish(self, code: int) -> None:
+        """Logs what sync did, once: its first line only names the product, and an error (GitHub out of reach)
+        comes back at each call."""
+        text = self.output.read_text(encoding="utf-8", errors="replace")
+        self.output.unlink(missing_ok=True)
+        if len(text.splitlines()) > 1 and text != self.previous:
+            log(f"sync: exit code {code}\n{text}")
+        self.previous = text
+
+
+# ---------------------------------------------------------------- server
+
+class Dashboard:
+    def __init__(self):
+        self.board = BoardReader(PRODUCT, STATE_DIR, PRODUCT.name)
+        self.decisions = Decisions()
+        self.reading = threading.Lock()  # the board reader caches what it parses
+
+    def read(self) -> dict:
+        with self.reading:
+            return self.board.read(self.decisions.snapshot())
+
+    def diff(self, branch: str) -> list[dict] | None:
+        with self.reading:
+            return self.board.diff(branch)
+
+    def decide(self, branch: str, decision: str, comment: str) -> str | None:
+        """Records a decision on a branch waiting for your approval. Returns why it is not recorded, if it is not."""
+        comment = comment.strip()
+        if decision == "reject" and not comment:
+            return "Write what the implementer has to change."
+        if len(comment) > MAX_COMMENT_LENGTH:
+            return f"Your remarks are longer than {MAX_COMMENT_LENGTH} characters."
+        cards = [card for column in self.read()["columns"] for card in column["cards"]]
+        card = next((card for card in cards if card.get("branch") == branch), None)
+        if not card or card["state"] != "waiting" or not BRANCH_PATTERN.match(branch):
+            return f"{branch} is not waiting for your approval."
+        if card.get("decision") or not self.decisions.record(branch, decision, comment if decision == "reject" else ""):
+            return f"Your decision on {branch} is being applied already."
+        return None
+
+
+def handler(dashboard: Dashboard, token: str, server_holder: list):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def send(self, status: int, content_type: str, body: str | bytes) -> None:
+            data = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def send_json(self, status: int, value) -> None:
+            self.send(status, "application/json", json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+        def send_file(self, path: Path, content_type: str) -> None:
+            try:
+                body = path.read_bytes()
+            except OSError:
+                self.send(404, TEXT, "Not found")
+                return
+            self.send(200, content_type, body)
+
+        def local(self) -> bool:
+            host = urlsplit(f"http://{self.headers.get('Host', '')}").hostname or ""
+            return (f"[{host}]" if ":" in host else host) in LOCAL_HOSTS
+
+        def from_board(self) -> bool:
+            """A decision is taken by the board's own page only: another site open in the browser can post to
+            localhost, but its requests carry its own origin."""
+            site = self.headers.get("Sec-Fetch-Site")
+            return self.headers.get("Origin") == f"http://{self.headers.get('Host')}" and site in (None, "same-origin")
+
+        def handle_one(self, method: str) -> None:
+            if not self.local():
+                self.send(403, TEXT, "The dashboard only answers on localhost.")
+                return
+            url = urlsplit(self.path)
+            if method == "POST" and url.path == "/api/decision":
+                self.decide()
+                return
+            if method == "POST" and url.path == "/api/stop":
+                if not secrets.compare_digest(self.headers.get("X-SF-Token", ""), token):
+                    self.send(403, TEXT, "Forbidden")
+                    return
+                self.send(202, TEXT, "Stopping")
+                threading.Thread(target=server_holder[0].shutdown, daemon=True).start()
+                return
+            if method != "GET":
+                self.send(405, TEXT, "Method not allowed")
+                return
+            if url.path == "/api/server":
+                self.send_json(200, {"pid": os.getpid()})
+                return
+            if url.path == "/api/board":
+                self.send_json(200, dashboard.read())
+                return
+            if url.path == "/api/diff":
+                files = dashboard.diff(parse_qs(url.query).get("branch", [""])[0])
+                if files is None:
+                    self.send(404, TEXT, "No such branch")
+                else:
+                    self.send_json(200, files)
+                return
+            report = REPORT_PATH.match(url.path)
+            if report:
+                self.send_file(REPORT_DIR / report.group(1), TEXT)
+                return
+            page = PAGE.resolve()
+            file = (page / ("index.html" if url.path == "/" else url.path.lstrip("/"))).resolve()
+            if page not in file.parents:
+                self.send(404, TEXT, "Not found")
+                return
+            self.send_file(file, TYPES.get(file.suffix, "application/octet-stream"))
+
+        def decide(self) -> None:
+            if not self.from_board():
+                self.send(403, TEXT, "Decisions are taken on the board's own page.")
+                return
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self.send(415, TEXT, "A decision is sent as JSON.")
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            request = None
+            if 0 < length <= MAX_BODY_BYTES:
+                try:
+                    request = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    request = None
+            branch, decision, comment = (request.get(key) for key in ("branch", "decision", "comment")) \
+                if isinstance(request, dict) else (None, None, None)
+            if not (isinstance(branch, str) and decision in ("approve", "reject") and isinstance(comment, str)):
+                self.send(400, TEXT, "Not a decision.")
+                return
+            refused = dashboard.decide(branch, decision, comment)
+            if refused:
+                self.send(409, TEXT, refused)
             else:
-                heartbeat.unlink(missing_ok=True)
-            if current and current.process.poll() is not None:
-                finish(current)
-                current = None
-            if syncing and syncing.poll() is not None:
-                sync_text = finish_sync(syncing.returncode, sync_text)
-                syncing, synced = None, time.monotonic()
-            forget_dead(current)
-            if not served and not current and not syncing:
-                break
-            if served and not syncing and time.monotonic() - synced >= SYNC_SECONDS and github.repo():
-                syncing = start_sync()
-            if served and not current:
-                for pending in sorted(DECISIONS_DIR.glob("REQ-*.json")):
-                    current = take(pending)
-                    if current:
-                        break
-            time.sleep(POLL_SECONDS)
+                self.send_json(202, {"branch": branch, "decision": decision, "comment": comment})
+
+        def run(self, method: str) -> None:
+            try:
+                self.handle_one(method)
+            except Exception as exc:  # noqa: BLE001 - the page shows the error, the log keeps it
+                log(f"error on {method} {self.path}: {exc!r}")
+                self.send(500, TEXT, "The dashboard could not read the product.")
+
+        def do_GET(self) -> None:
+            self.run("GET")
+
+        def do_POST(self) -> None:
+            self.run("POST")
+
+        def do_PUT(self) -> None:
+            self.run("PUT")
+
+        def do_DELETE(self) -> None:
+            self.run("DELETE")
+
+    return Handler
+
+
+def serve(port: int) -> None:
+    """The dashboard's server, started by start() in a process of its own."""
+    dashboard, token, holder = Dashboard(), secrets.token_hex(16), []
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(dashboard, token, holder))
+    server.daemon_threads = True
+    holder.append(server)
+    SERVERS_DIR.mkdir(parents=True, exist_ok=True)
+    server_file(port).write_text(json.dumps({"pid": os.getpid(), "token": token, "product": str(PRODUCT)}),
+                                 encoding="utf-8")
+    log(f"dashboard {os.getpid()} of {PRODUCT} on port {port}")
+    stopping = threading.Event()
+
+    def work() -> None:
+        syncing = Syncing()
+        while not stopping.is_set():
+            dashboard.decisions.step()
+            syncing.step()
+            stopping.wait(POLL_SECONDS)
+
+    threading.Thread(target=work, name="decisions", daemon=True).start()
+    try:
+        server.serve_forever()
     finally:
-        heartbeat.unlink(missing_ok=True)
-    log(f"decision runner {os.getpid()} ended: its dashboard was stopped")
+        stopping.set()
+        server.server_close()
+        if (recorded(port) or {}).get("pid") == os.getpid():
+            server_file(port).unlink(missing_ok=True)
+        log(f"dashboard {os.getpid()} stopped")

@@ -1,4 +1,4 @@
-// The board the server builds and the page shows.
+// The board the server (scripts/softwarefactory/board_view.py) builds and the page shows.
 
 export type ColumnId = "todo" | "progress" | "review" | "approval" | "done";
 
@@ -83,7 +83,6 @@ export interface Column {
 export interface Board {
   product: string;
   columns: Column[];
-  /** the factory applies the decisions taken on the board: a process of the host, started with the
-   * dashboard, runs them */
+  /** the factory applies the decisions taken on the board: its server does */
   decide: boolean;
 }

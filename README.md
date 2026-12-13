@@ -14,7 +14,8 @@ of agents checks them, implements them, tests them and asks you before anything 
 - Linux or WSL, bash, git
 - [uv](https://docs.astral.sh/uv/) (it installs the orchestrator's Python environment in `~/.cache/softwarefactory/`)
 - the `claude` CLI (Claude Code), logged in
-- Docker or Podman: every build and test runs in one-shot containers, nothing is installed on the host
+- the tools the product needs (compiler, test runner…), installed beforehand: the agents never install a
+  tool, and use containers only when a requirement of the product asks for them
 - the [GitHub CLI](https://cli.github.com/) (`gh`), logged in with `gh auth login` (answer yes when it offers to
   authenticate Git)
 
@@ -153,13 +154,17 @@ Below the files, you answer the validation:
 The card then follows the pipeline across the board. If the factory refuses your decision, because the
 branch no longer waits for it, the card says why.
 
-The dashboard (`dashboard/`) is written in TypeScript: a Node server, with no dependency, and a React
-page built by Vite. It runs in a container: it reads the product's git repository and the factory's
-state, both mounted read-only. The orchestrator records the stage of each requirement in that state,
-in `board/`. The only thing the dashboard writes is your decisions, in `decisions/`: a process of the
-factory on your machine, started with the dashboard, applies them with the agents, as `approve` and
-`reject` would. It ends with the dashboard, once the decision it applies, if any, is applied; its log is
-`decisions.log` in the state folder.
+The dashboard is a server of the orchestrator, in Python with no dependency
+(`scripts/softwarefactory/dashboard.py`), started in a process of its own: it reads the product's git
+repository and the stage of each requirement that the orchestrator records in its state, in `board/`.
+It applies your decisions itself, with the agents, as `approve` and `reject` would, one at a time; its
+log is `dashboard.log` in the state folder. Its page is a React page (`dashboard/src/`), built by Vite
+into `dashboard/dist/`, which is committed: starting the dashboard builds nothing. After a change to
+`dashboard/src/`, build it again (Node.js needed, or a one-shot `node` container) and commit `dist/`:
+
+```bash
+cd dashboard && npm ci && npm run check && npm run build
+```
 
 ## Changing the factory
 
@@ -217,8 +222,8 @@ then still waits for your validation), `3` waiting for your validation.
 | `.claude/agents/` | the agents run by the orchestrator: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
 | `rules.md` | the rules every agent follows |
 | `CLAUDE.md` | how to develop the factory itself |
-| `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git and container helpers) |
-| `dashboard/` | the dashboard (TypeScript: Node server, React page, its container image) |
+| `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git helpers, the dashboard's server) |
+| `dashboard/` | the dashboard's page (React, TypeScript), and its build in `dist/` |
 | `docs/factory-pipeline.*` | the full pipeline diagram |
 | `requirements/_TEMPLATE.md` | the requirement template (the requirements themselves live in the product) |
 | `test/` | local only: a product repository to try the factory |
