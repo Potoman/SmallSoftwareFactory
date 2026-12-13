@@ -1,4 +1,3 @@
-import fcntl
 import os
 import re
 import shutil
@@ -240,19 +239,36 @@ def invoke(app, saver, graph_input, config: dict, rid: str | None) -> str:
     return result
 
 
+def try_lock(lock) -> bool:
+    """An exclusive lock on the file, released when it is closed, also when the process is killed."""
+    if sys.platform == "win32":
+        import msvcrt
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    import fcntl
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
 @contextmanager
 def pipeline_lock(wait: bool = True):
     """One pipeline at a time in a product: they all work in its main checkout, and a decision taken on
     the dashboard may resume one while another runs. Gives whether it has the lock: always, if it waits."""
-    with LOCK_FILE.open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with LOCK_FILE.open("a") as lock:
+        if not try_lock(lock):
             if not wait:
                 yield False
                 return
             info("Another pipeline of this product is running: waiting for it to end...")
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            while not try_lock(lock):
+                time.sleep(1)
         yield True
 
 

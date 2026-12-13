@@ -11,7 +11,9 @@ of agents checks them, implements them, tests them and asks you before anything 
 
 ## Requirements of the host
 
-- Linux or WSL, bash, git
+- Linux, macOS or Windows. On Windows, [Git for Windows](https://gitforwindows.org/): its Git Bash runs
+  `factory.sh` and the commands of the agents, as it runs those of Claude Code
+- git
 - [uv](https://docs.astral.sh/uv/) (it installs the orchestrator's Python environment in `~/.cache/softwarefactory/`)
 - the `claude` CLI (Claude Code), logged in
 - the tools the product needs (compiler, test runner…), installed beforehand: the agents never install a

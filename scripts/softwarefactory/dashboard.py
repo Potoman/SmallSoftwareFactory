@@ -48,6 +48,8 @@ TYPES = {
     ".svg": "image/svg+xml",
 }
 TEXT = "text/plain; charset=utf-8"
+# the address the server listens on: "localhost" may be tried in IPv6 first, which Windows takes a second to refuse
+LOCAL_URL = "http://127.0.0.1"
 
 
 def now() -> str:
@@ -82,7 +84,10 @@ def start(port: int) -> None:
     stop(port, quiet=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     if LOG.exists() and LOG.stat().st_size > LOG_MAX_BYTES:
-        os.replace(LOG, LOG.with_suffix(".log.old"))
+        try:
+            os.replace(LOG, LOG.with_suffix(".log.old"))
+        except OSError:
+            pass  # on Windows, while the dashboard of the product on another port still writes in it
     with LOG.open("a", encoding="utf-8") as stream:
         server = subprocess.Popen(
             [sys.executable, "-m", "softwarefactory", "serve-dashboard", "--port", str(port)],
@@ -110,7 +115,7 @@ def served_by(port: int) -> int | None:
     """The pid of the factory's dashboard that answers on this port, if one does."""
     no_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with no_proxy.open(f"http://localhost:{port}/api/server", timeout=1) as response:
+        with no_proxy.open(f"{LOCAL_URL}:{port}/api/server", timeout=1) as response:
             return int(json.loads(response.read())["pid"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -124,7 +129,7 @@ def stop(port: int, quiet: bool = False) -> None:
         if not quiet:
             info(f"No dashboard was running on port {port}.")
         return
-    request = urllib.request.Request(f"http://localhost:{port}/api/stop", method="POST",
+    request = urllib.request.Request(f"{LOCAL_URL}:{port}/api/stop", method="POST",
                                      headers={"X-SF-Token": server["token"]})
     try:
         urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5).close()
@@ -391,7 +396,7 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
 def serve(port: int) -> None:
     """The dashboard's server, started by start() in a process of its own."""
     dashboard, token, holder = Dashboard(), secrets.token_hex(16), []
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(dashboard, token, holder))
+    server = ThreadingHTTPServer((urlsplit(LOCAL_URL).hostname, port), handler(dashboard, token, holder))
     server.daemon_threads = True
     holder.append(server)
     SERVERS_DIR.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@ agents use the Claude Code login of the user)."""
 
 import json
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,13 +50,20 @@ def agent_definition(agent: str) -> dict:
     return definition
 
 
+def command_line_json(value: dict) -> str:
+    """JSON whose characters special to cmd.exe are \\u escapes: on Windows, the claude.cmd of an npm install
+    passes its arguments through cmd.exe."""
+    return re.sub(r"[&|<>^%!]", lambda match: f"\\u{ord(match.group()):04x}", json.dumps(value))
+
+
 def run_agent(agent: str, prompt: str, workdir: Path, report_name: str, permission_mode: str) -> AgentResult:
     # git push and gh are denied here, not in .claude/settings.json, so that the user's own sessions may use them.
     info(f"-> agent '{agent}' in {workdir}")
-    command = ["claude", "-p", "--agent", agent, "--permission-mode", permission_mode,
+    # by its full path: on Windows, a bare name finds an .exe only, not the claude.cmd of an npm install
+    command = [shutil.which("claude") or "claude", "-p", "--agent", agent, "--permission-mode", permission_mode,
                "--disallowedTools", "Bash(git push:*)", "Bash(gh:*)", "--output-format", "text"]
     # The product holds no factory file: the agent, its rules and its settings are given on the command line.
-    command += ["--agents", json.dumps({agent: agent_definition(agent)}),
+    command += ["--agents", command_line_json({agent: agent_definition(agent)}),
                 "--settings", str(ROOT / ".claude" / "settings.json")]
     output = subprocess.run(
         command,

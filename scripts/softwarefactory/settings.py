@@ -1,6 +1,7 @@
 import hashlib
 import os
 import re
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,4 +21,5 @@ BOARD_DIR = STATE_DIR / "board"
 LOCK_FILE = STATE_DIR / "pipeline.lock"
 TESTED_FILE = STATE_DIR / "tested.txt"
 CHECKPOINTS_FILE = STATE_DIR / "checkpoints.sqlite"
-WORKTREE_ROOT = Path(os.environ.get("TMPDIR", "/tmp")) / "softwarefactory-worktrees" / PRODUCT_ID
+# short: on Windows, a path is limited to 260 characters, and the product's own build folders come on top
+WORKTREE_ROOT = Path(tempfile.gettempdir()) / "sf-worktrees" / PRODUCT_ID

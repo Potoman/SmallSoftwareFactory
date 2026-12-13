@@ -44,7 +44,7 @@ def _run(what: str, *command: str, text: str = "") -> str:
 def gh(what: str, *args: str, text: str = "") -> str:
     if not shutil.which("gh"):
         raise FactoryError("The origin of the product is on GitHub: install the GitHub CLI (gh), then run gh auth login.")
-    return _run(what, "gh", *args, text=text)
+    return _run(what, shutil.which("gh"), *args, text=text)
 
 
 # ---------------------------------------------------------------- master

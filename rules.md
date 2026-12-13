@@ -8,8 +8,8 @@ You work in a product repository built by SoftwareFactory, from the requirements
 
 ## Environment
 
-- Everything runs in a Unix environment (Linux, or WSL on a Windows machine). Use POSIX paths and bash.
-- No Windows-specific tooling: no PowerShell, `.bat`/`.cmd` files or Windows paths. Shell scripts are bash, with a `#!/usr/bin/env bash` shebang.
+- The factory runs on Linux, macOS and Windows. Commands run in bash: on Windows, the Git Bash of Git for Windows. Write paths with forward slashes, relative to the repository whenever you can.
+- The same files serve every system: no PowerShell, `.bat` or `.cmd` files. Shell scripts are bash, with a `#!/usr/bin/env bash` shebang.
 - Text files use LF line endings (enforced by `.gitattributes`).
 
 ## Tools
