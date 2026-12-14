@@ -97,15 +97,18 @@ def check_issue(number: int) -> None:
 
 def open_issues() -> list[dict]:
     return json.loads(gh("Cannot list the issues", "issue", "list", "--repo", repo(), "--label", LABEL,
-                         "--state", "open", "--limit", "500", "--json", "number,title,body,url"))
+                         "--state", "open", "--limit", "500", "--json", "number,title,body,url,updatedAt"))
 
 
 def publish(branch: str, title: str, body: str) -> tuple[int, str]:
-    """Pushes the branch. Returns the number and the URL of its pull request, opened if it has none."""
+    """Pushes the branch. Returns the number and the URL of its pull request, opened if it has none, else given
+    the title and the body of its requirement as it is now: it may have been revised."""
     _run(f"Cannot push {branch}", "git", "push", "--quiet", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
     listed = json.loads(gh("Cannot list the pull requests", "pr", "list", "--repo", repo(), "--head", branch,
                            "--state", "open", "--json", "number,url"))
     if listed:
+        gh("Cannot update the pull request", "pr", "edit", str(listed[0]["number"]), "--repo", repo(),
+           "--title", title, "--body-file", "-", text=body[:MAX_BODY_LENGTH])
         return listed[0]["number"], listed[0]["url"]
     url = gh("Cannot open the pull request", "pr", "create", "--repo", repo(), "--base", MAIN_BRANCH,
              "--head", branch, "--title", title, "--body-file", "-", text=body[:MAX_BODY_LENGTH]).splitlines()[-1]

@@ -53,12 +53,13 @@ follows it. Reports, saved pauses and where each requirement stands go to
 
 ## Pipeline of `/sf:requirement`
 
-A requirement starts as a GitHub issue labeled `factory`, and reaches `master` through a pull request:
+A requirement is a GitHub issue labeled `factory`, for its whole life, and reaches `master` through a pull request:
 
 ```
-/sf:requirement list                  the requirements: issue number, title, and open or merged
+/sf:requirement list                  the requirements: issue number, title, and open, update or merged
 /sf:requirement show 12               print issue 12
 /sf:requirement new <need>            create the issue of a need, and start nothing
+/sf:requirement edit 12 <change>      change what issue 12 asks, reopening it if it was merged
 /sf:requirement start 12              run the chain on issue 12, up to its pull request
 /sf:requirement comment 12 <remarks>  send its pull request back to the implementer
 /sf:requirement accept 12             merge its pull request, then run the regression
@@ -78,14 +79,17 @@ flowchart TD
     F -->|PASS| P["push of the branch<br/>pull request: Closes #12"]
     P --> H{{"4 · human validation<br/>full diff shown: merge?"}}
     H -->|"/sf:requirement comment 12"| G
+    H -->|"/sf:requirement edit 12"| R["req-checker on the revised requirement,<br/>committed on the branch;<br/>the implementer brings the branch in line"]
+    R --> E
     H -->|"/sf:requirement accept 12<br/>or the Merge button of GitHub"| M["5 · the pull request is merged<br/>the issue is closed"]
     M --> J["6 · regression-tester<br/>retests every requirement on master"]
     J --> K(["Done"])
+    K -.->|"/sf:requirement edit 12<br/>reopens the issue"| I
 ```
 
 1. **Write.** Describe the need in any language, in Claude Code with `new`, or on GitHub in an issue you
    label `factory`. Nothing starts yet: you can write several, even while the chain runs on another one, and
-   edit them on GitHub. `start` writes the requirement in English from the issue as it then is, without adding
+   change them, on GitHub or with `edit`. `start` writes the requirement in English from the issue as it then is, without adding
    anything, and leaves it uncommitted. Its ID is the number of the issue: `REQ-012` for issue 12. A requirement
    has a title and a description, and never says how to implement or test it.
 2. **Check** (`req-checker`). It looks for a contradiction with the merged requirements and those in
@@ -111,8 +115,18 @@ flowchart TD
    runs, sees it and runs the regression.
 7. **Regression** (`regression-tester`). Every requirement on `master` is retested.
 
-A need that changes a requirement already merged follows the same chain: the skill edits its file, which
-keeps its ID, and the implementer adapts the code on a branch `REQ-xxx-update-…`.
+To change a requirement, change its issue: `/sf:requirement edit 12 <change>` rewrites what it asks, as you
+would on GitHub. The requirement follows its issue, and keeps its ID:
+
+- not started yet, `start` takes the new text;
+- merged, the issue is reopened, and `start` updates the requirement in place: it goes through the same chain,
+  and the implementer brings the code in line on a branch `REQ-012-update-…`, whose pull request closes the
+  issue again;
+- waiting for your validation, the new version of the requirement is checked, then committed on the branch,
+  and the implementer brings the branch in line with it. The branch is tested again and comes back to you.
+  Refused by the check, it stays uncommitted in the product, and the branch waits as it was.
+
+`comment` is for remarks on the branch, `edit` for a change of what the requirement asks.
 
 If GitHub cannot be reached when the branch is published or merged, the branch keeps waiting for you: accept
 it again later. A pull request closed without being merged stops its pipeline: `/sf:requirement start 12`
@@ -139,7 +153,7 @@ until `/sf:dashboard stop`. Each requirement is a card in the column of its stag
 A card shows what happens to the requirement and for how long, its branch, the attempt of the candidate
 test and links to its last report and, on GitHub, to its pull request. A pipeline that stopped, because it failed or was killed, leaves its
 card in the column where it stopped, marked in red. A new issue appears in Todo within a minute, as `#12`, and
-becomes `REQ-012` once started.
+becomes `REQ-012` once started. A reopened issue comes back to Todo, marked `update`.
 
 A card waiting for your approval also lists the files its branch changes, with the lines added and
 removed, as `git diff --stat` does. A click on a file opens the whole diff of the branch at that file:
@@ -201,6 +215,7 @@ repository (`--help` for the details):
 | `check <requirement>` | consistency check and classification only |
 | `test <branch>` | test, validation, merge and regression of an existing branch |
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline (on GitHub, the number of the issue will do for `<branch>`) |
+| `revise <branch>` | answer a paused pipeline with a new version of its requirement, written in place in the product: it is checked, committed on the branch, and the implementer brings the branch in line |
 | `sync` | on GitHub: follow the pull requests merged or closed there, and give the open issues to the dashboard |
 | `regress` | retest every requirement on `master` |
 | `watch` | test new or updated `REQ-*` branches as they appear |
@@ -212,8 +227,9 @@ commands work without an issue nor a pull request: `approve` merges the branch i
 The pipelines of a product run one at a time, since they work in its checkout: a command started while
 another one runs waits for it to end.
 
-Exit codes: `0` done, `1` pipeline stopped, `2` usage or environment error (GitHub included: the branch
-then still waits for your validation), `3` waiting for your validation.
+Exit codes: `0` done, `1` pipeline stopped, or a revision refused by the check (the branch then still waits
+for your validation), `2` usage or environment error (GitHub included: the branch then still waits for your
+validation), `3` waiting for your validation.
 
 ## Layout
 

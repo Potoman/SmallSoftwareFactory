@@ -2,7 +2,7 @@
 flowchart TD
     subgraph REQ["Requirement pipeline · the product: the git repository Claude Code runs in"]
         direction TB
-        NEW(["/sf:requirement new + need"]):::github -->|"creates the issue"| ISSUE(["/sf:requirement start N → run or update<br/>GitHub: issue labeled factory"]):::github
+        NEW(["/sf:requirement new + need<br/>/sf:requirement edit N + change"]):::github -->|"creates the issue,<br/>or rewrites it, reopened if merged"| ISSUE(["/sf:requirement start N → run or update<br/>GitHub: issue labeled factory"]):::github
         ISSUE --> CHECK["1 · req-checker"]
         CHKONLY(["check"]):::entry --> CHECK
         CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main
@@ -18,14 +18,14 @@ flowchart TD
         CAND -->|"CONFLICT"| LEFT{"attempts left?<br/>default 3 in all"}:::loop
         TESTER -->|"FAIL or other"| LEFT
         LEFT -->|"no"| S3["Stop: attempts used up"]:::stop
-        LEFT -->|"yes"| FIX["implementer<br/>conflict or fix mode<br/>(report or review)"]:::loop
+        LEFT -->|"yes"| FIX["implementer<br/>conflict, fix or revision mode<br/>(report, review or revision)"]:::loop
         FIX -->|"DONE"| CAND
         FIX -->|"not DONE"| S4["Stop: fix not done"]:::stop
 
         TESTER -->|"PASS"| HUMAN{{"4 · human validation<br/>pause, exit 3"}}:::human
         TESTER -->|"PASS, on GitHub"| PR["3bis · push the branch<br/>open or update its pull request"]:::github
         PR -->|"published, or GitHub error (exit 2)"| HUMAN
-        DECIDE(["approve / reject branch<br/>/sf:requirement accept / comment N"]):::entry -->|"resume"| HUMAN
+        DECIDE(["approve / reject / revise branch<br/>/sf:requirement accept / comment / edit N"]):::entry -->|"resume"| HUMAN
         SYNC(["sync: pull request merged<br/>or closed on GitHub"]):::github -->|"resume"| HUMAN
         HUMAN -->|"closed on GitHub"| S7["Stop: pull request closed"]:::stop
         HUMAN -->|"approve, on GitHub,<br/>or merged there"| MPR["5 · merge the pull request<br/>local master follows"]:::github
@@ -34,6 +34,9 @@ flowchart TD
         MPR -->|"merged"| REG
         HUMAN -->|"approve"| FF["5 · merge --ff-only"]:::main
         HUMAN -->|"reject + comment:<br/>no attempt used"| FIX
+        HUMAN -->|"revise: the requirement<br/>was edited in place"| REV["req-checker, revision mode"]
+        REV -->|"OK + KIND: committed on the branch,<br/>no attempt used"| FIX
+        REV -->|"other: exit 1, the branch<br/>waits as it was"| HUMAN
         TESTER -.->|"PASS, already approved,<br/>branch unchanged"| FF
         FF -->|"master moved: stale,<br/>retest, up to 3 times"| CAND
         FF -->|"stale a 4th time"| S5["Stop: master keeps moving"]:::stop

@@ -67,10 +67,10 @@ def git_or_empty(repo: Path, *args: str) -> str:
 
 
 def epoch_ms(iso: str | None) -> float:
-    """NaN when it is not a date: every comparison with it is false."""
+    """NaN when it is not a date: every comparison with it is false. Python 3.10 does not read the Z of GitHub."""
     try:
-        return datetime.fromisoformat(iso).timestamp() * 1000
-    except (TypeError, ValueError):
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000
+    except (AttributeError, ValueError):
         return float("nan")
 
 
@@ -104,8 +104,9 @@ def parse_requirement(text: str) -> dict:
 def activity(status: dict) -> str | None:
     stage = status.get("stage")
     if stage == "fix":
-        return {"CONFLICT": "Resolving a merge conflict",
-                "REJECTED": "Applying your review"}.get(status.get("test_verdict"), "Fixing the failed test")
+        return {"CONFLICT": "Resolving a merge conflict", "REJECTED": "Applying your review",
+                "REVISED": "Applying the revised requirement"}.get(status.get("test_verdict"),
+                                                                     "Fixing the failed test")
     return {
         "check": "Checking consistency",
         "implement": "Implementing",
@@ -193,9 +194,11 @@ class BoardReader:
         issues = self.issues()
         cards = {column["id"]: [] for column in COLUMNS}
         ids = list(dict.fromkeys([*merged, *changed, *branches]))
-        # the issues that a card of a requirement stands for: the ID of a new requirement is the number of its
-        # issue, and an update has an issue of its own
-        started = {int(rid.removeprefix("REQ-")) for rid in ids}
+        # the issues a pipeline was started on: issue 12 is REQ-012. Reopened once its requirement is merged, it
+        # asks for an update, not started until a change of REQ-012 is pending again.
+        started: set[int] = set()
+        # the issues whose pipeline ended, and when: issues.json may still list them until the next sync
+        ended: dict[int, float] = {}
         for rid in ids:
             status = statuses.get(rid)
             candidates = branches.get(rid, [])
@@ -208,8 +211,12 @@ class BoardReader:
             if not placement:
                 continue
             running = placement["state"] in ("running", "waiting")
-            if status and status.get("issue") and (pending or running or status.get("state") == "done"):
-                started.add(status["issue"])
+            if pending or running:
+                started.add(int(rid.removeprefix("REQ-")))
+                if status and status.get("issue"):
+                    started.add(status["issue"])
+            elif status and status.get("issue") and status.get("state") == "done":
+                ended[status["issue"]] = epoch_ms(status.get("since"))
             attempt = None
             if status and status.get("stage") in ("test", "fix") and status.get("max_attempts"):
                 attempt = f"{status.get('attempt')}/{status['max_attempts']}"
@@ -237,13 +244,14 @@ class BoardReader:
                 "refused": refused,
             }))
         for issue in issues:
-            if issue["number"] in started:
+            number = issue["number"]
+            if number in started or epoch_ms(issue.get("updatedAt")) <= ended.get(number, float("nan")):
                 continue
             cards["todo"].append({
-                "id": f"#{issue['number']}",
+                "id": f"#{number}",
                 "title": issue["title"],
                 "description": issue["body"].strip(),
-                "update": False,
+                "update": f"REQ-{number:03d}" in merged,
                 "activity": "Not started",
                 "state": "idle",
                 "issue": issue["url"],

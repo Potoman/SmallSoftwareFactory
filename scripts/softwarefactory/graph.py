@@ -3,8 +3,8 @@
 Merges are done by the graph's own nodes only (never by an agent):
   1. build the candidate merge commit (master + merge --no-ff branch) in a temp worktree,
   2. test that exact commit,
-  3. pause until a human approves or rejects the branch (interrupt; the state is kept by the
-     checkpointer until `factory.sh approve|reject <branch>`),
+  3. pause until a human approves or rejects the branch, or revises its requirement (interrupt; the state is
+     kept by the checkpointer until `factory.sh approve|reject|revise <branch>`),
   4. git merge --ff-only <candidate>, so master becomes the tested commit
      (refused if master moved in between: the candidate is then rebuilt and retested, and the
      approval still holds as long as the branch did not change).
@@ -15,6 +15,7 @@ then the local master follows. An error of GitHub brings the pipeline back to th
 tries again.
 """
 
+import re
 from pathlib import Path
 from typing import TypedDict
 
@@ -26,7 +27,7 @@ from .agents import run_agent, run_on_main, save_report
 from .console import FactoryError, error, info, ko, ok, step
 from .gitops import (
     assert_main_ready, branch_exists, git, git_ok, git_out, record_tested, req_id,
-    requirement_on, sha_of, worktree,
+    requirement_file, requirement_on, sha_of, worktree,
 )
 from .settings import (
     BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
@@ -44,7 +45,7 @@ class State(TypedDict, total=False):
     branch: str            # the branch going through the pipeline
     attempt: int
     stale: int
-    test_verdict: str      # PASS | FAIL | CONFLICT | NONE | REJECTED
+    test_verdict: str      # PASS | FAIL | CONFLICT | NONE | REJECTED | REVISED
     test_report: str
     candidate: str
     tested: str            # the branch commit the candidate was built from
@@ -55,6 +56,7 @@ class State(TypedDict, total=False):
     published: str         # on GitHub: the branch commit the pull request was last updated to
     refused: str           # why GitHub could not publish or merge the branch, until a human decides again
     merged: bool
+    unrevised: bool        # the check refused a revised requirement: the branch waits as it was
     verdict: str           # last agent verdict that drives a route
     failed: bool
 
@@ -200,15 +202,19 @@ def validate(state: State) -> State:
          f"   approve: scripts/factory.sh approve {branch}\n"
          f"   reject:  scripts/factory.sh reject {branch} \"<comment>\"")
     answer = interrupt({"branch": branch, "candidate": candidate, "test_report": report})
+    decided: State = {"refused": "", "unrevised": False}
     if answer["decision"] == "approve":
         ok(f"{branch} approved by a human.")
-        return {"verdict": "APPROVED", "approved": state["tested"], "refused": ""}
+        return {**decided, "verdict": "APPROVED", "approved": state["tested"]}
     if answer["decision"] == "merged":
         ok(f"{branch} was merged on GitHub.")
-        return {"verdict": "MERGED", "refused": ""}
+        return {**decided, "verdict": "MERGED"}
     if answer["decision"] == "closed":
         ko(f"The pull request of {branch} was closed on GitHub without being merged.")
         return {"verdict": "CLOSED", "failed": True}
+    if answer["decision"] == "revise":
+        info(f"The requirement of {branch} was revised.")
+        return {**decided, "verdict": "REVISED"}
     review = save_report(
         f"review-{branch}",
         f"A human reviewer rejected {branch} (tested as candidate {candidate}).\n\n"
@@ -217,7 +223,50 @@ def validate(state: State) -> State:
     ko(f"{branch} rejected by a human. See {review}")
     if state.get("pr"):
         github.comment(state["pr"], f"Sent back to the implementer:\n\n{answer['comment']}\n")
-    return {"verdict": "REJECTED", "test_verdict": "REJECTED", "test_report": review, "refused": ""}
+    return {**decided, "verdict": "REJECTED", "test_verdict": "REJECTED", "test_report": review}
+
+
+def revise(state: State) -> State:
+    """The requirement of the branch waiting for human validation was revised: its new version, written in the
+    main checkout, is checked, then committed on the branch, and the implementer brings the branch in line with
+    it. Refused by the check, the new version stays in the main checkout and the branch waits as it was."""
+    branch = state["branch"]
+    rid = req_id(branch)
+    file = requirement_file(branch, rid)
+    board.enter("check", state)
+    step(f"1. Consistency check and classification of the revision: {file}")
+    assert_main_ready(file)
+    result = run_agent("req-checker", f"Mode: revision. New version to check: {file} (in the main checkout, not "
+                       f"committed). Version under review: {file} on branch {branch}.",
+                       PRODUCT, f"check-{rid}", state["permission_mode"])
+    if result.verdict != "OK" or result.kind not in ("feature", "constraint"):
+        ko(f"Revision rejected. See {result.report}")
+        return {"unrevised": True}
+    ok(f"No contradiction. Kind: {result.kind}.")
+    text = with_kind((PRODUCT / file).read_text(encoding="utf-8"), result.kind)
+    head = sha_of(branch)
+    with worktree(head, f"revise-{branch}") as wt:
+        (wt / file).write_text(text, encoding="utf-8", newline="\n")
+        git("add", "--", file, cwd=wt)
+        if not git_ok("commit", "-q", "-m", f"{rid}: revise the requirement", cwd=wt):
+            raise FactoryError(f"Cannot commit the revised {file} on {branch}.")
+        revised = git_out("rev-parse", "HEAD", cwd=wt)
+    if not git_ok("update-ref", f"refs/heads/{branch}", revised, head):
+        raise FactoryError(f"{branch} moved while its requirement was revised.")
+    if git_ok("cat-file", "-e", f"{MAIN_BRANCH}:{file}"):
+        git("checkout", "--", file)
+    else:
+        (PRODUCT / file).unlink()
+    ok(f"Revised requirement committed on {branch}.")
+    if state.get("pr"):
+        github.comment(state["pr"], "The requirement was revised: the branch is sent back to the implementer.\n")
+    return {"kind": result.kind, "test_verdict": "REVISED", "test_report": result.report}
+
+
+def with_kind(requirement: str, kind: str) -> str:
+    """The requirement with its kind in its frontmatter, after its title."""
+    requirement = re.sub(r"^kind:.*\n", "", requirement, count=1, flags=re.MULTILINE)
+    return re.sub(r"^(title:.*\n)", rf"\g<1>kind: {kind}\n", requirement, count=1, flags=re.MULTILINE)
 
 
 def fix(state: State) -> State:
@@ -230,6 +279,10 @@ def fix(state: State) -> State:
     elif state["test_verdict"] == "REJECTED":
         step(f"2bis. Changes asked by the human reviewer: {branch}")
         prompt = f"Mode: fix. Branch: {branch}. A human reviewer rejected it. Review: {state['test_report']}"
+    elif state["test_verdict"] == "REVISED":
+        step(f"2bis. Implementation of the revised requirement ({state['kind']}): {branch}")
+        prompt = (f"Mode: revision. Branch: {branch}. Its last commit revises its requirement. "
+                  f"Kind: {state['kind']}.")
     else:
         step(f"2bis. Fix: {branch}")
         prompt = f"Mode: fix. Branch: {branch}. Tester report: {state['test_report']}"
@@ -237,8 +290,8 @@ def fix(state: State) -> State:
     if result.verdict != "DONE":
         ko(f"Fix not done ({result.verdict}). See {result.report}")
         return {"failed": True}
-    # a rejection by a human does not use the automatic fix budget
-    return {"attempt": state["attempt"] + (state["test_verdict"] != "REJECTED")}
+    # a decision of a human does not use the automatic fix budget
+    return {"attempt": state["attempt"] + (state["test_verdict"] not in ("REJECTED", "REVISED"))}
 
 
 def merge(state: State) -> State:
@@ -336,9 +389,15 @@ def after_validate(state: State) -> str:
         return END
     if state["verdict"] == "REJECTED":
         return "fix"
+    if state["verdict"] == "REVISED":
+        return "revise"
     if state["verdict"] == "APPROVED" and github.repo() and state.get("published") != state["tested"]:
         return "publish"  # GitHub refused it before the pause
     return "merge"
+
+
+def after_revise(state: State) -> str:
+    return "validate" if state.get("unrevised") else "fix"
 
 
 def after_merge(state: State) -> str:
@@ -351,7 +410,7 @@ def after_merge(state: State) -> str:
 
 def build_graph(checkpointer):
     graph = StateGraph(State)
-    for node in (check, implement, branch_test, publish, validate, fix, merge, regression):
+    for node in (check, implement, branch_test, publish, validate, revise, fix, merge, regression):
         graph.add_node(node.__name__, node)
 
     graph.add_conditional_edges(START, lambda state: ENTRY[state["command"]], sorted(set(ENTRY.values())))
@@ -359,7 +418,8 @@ def build_graph(checkpointer):
     graph.add_conditional_edges("implement", unless_failed("branch_test"), ["branch_test", END])
     graph.add_conditional_edges("branch_test", after_branch_test, ["publish", "validate", "fix", END])
     graph.add_edge("publish", "validate")
-    graph.add_conditional_edges("validate", after_validate, ["publish", "merge", "fix", END])
+    graph.add_conditional_edges("validate", after_validate, ["publish", "merge", "fix", "revise", END])
+    graph.add_conditional_edges("revise", after_revise, ["fix", "validate"])
     graph.add_conditional_edges("fix", unless_failed("branch_test"), ["branch_test", END])
     graph.add_conditional_edges("merge", after_merge, ["regression", "branch_test", "validate", END])
     graph.add_edge("regression", END)

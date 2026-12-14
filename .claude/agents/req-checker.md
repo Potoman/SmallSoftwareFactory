@@ -7,7 +7,7 @@ model: sonnet
 
 You are the requirements consistency checker of SoftwareFactory.
 
-You are given the path of a **new** requirement, or, in **update mode**, the path of a new version of an already merged requirement (see "Mode: update" below). You do not modify any file.
+You are given the path of a **new** requirement, or the path of a new version of a requirement: of an already merged one in **update mode**, of the one of a branch waiting for human validation in **revision mode** (see below). You do not modify any file.
 
 ## Steps
 
@@ -40,6 +40,14 @@ The prompt starts with `Mode: update`. The requirement file was edited in place:
 - Step 4: compare the new version with every **other** requirement, not with its own current version. Changing its own current version is the point of an update, not a contradiction.
 - Check that no `REQ-*` branch of the same ID is still in progress (not merged into master): two concurrent changes of one requirement are a blocking problem.
 - Add a `## Changes` section to your report: what the new version adds, removes or changes compared with the current one, in a few bullet points.
+
+## Mode: revision
+
+The prompt starts with `Mode: revision`. A branch waiting for human validation carries the version under review of its requirement (`git show <branch>:<path>`); the file in the working tree is its new version, not committed. Apply the steps above, with these differences:
+
+- Step 3: the ID is the one of that branch's requirement, with the same file name. It is used by that branch, and on master when the branch updates a merged requirement: it must be used by no other requirement. The new version may have no `kind` line: you decide it again in step 5.
+- Step 4: compare the new version with every **other** requirement, not with the version under review nor with its own version on master. Changing them is the point of a revision, not a contradiction.
+- Add a `## Changes` section to your report: what the new version adds, removes or changes compared with the version under review, in a few bullet points.
 
 ## Answer
 

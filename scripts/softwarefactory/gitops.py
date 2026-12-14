@@ -53,10 +53,15 @@ def req_id(path: str) -> str:
     return match.group(1)
 
 
+def requirement_file(ref: str, rid: str) -> str | None:
+    """The path of the file of a requirement on a branch or a commit."""
+    files = git_out("ls-tree", "--name-only", ref, "requirements/").splitlines()
+    return next((name for name in files if Path(name).name.startswith(f"{rid}-")), None)
+
+
 def requirement_on(ref: str, rid: str) -> tuple[str, str]:
     """The title and the description of a requirement, as they are on a branch or a commit."""
-    files = git_out("ls-tree", "--name-only", ref, "requirements/").splitlines()
-    file = next((name for name in files if Path(name).name.startswith(f"{rid}-")), None)
+    file = requirement_file(ref, rid)
     text = git_out("show", f"{ref}:{file}") if file else ""
     title = re.search(r"^title:[ \t]*(.+?)[ \t]*$", text, re.MULTILINE)
     description = re.search(r"^## Description[ \t]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)

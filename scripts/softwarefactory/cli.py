@@ -12,7 +12,7 @@ from langgraph.types import Command
 from . import board, dashboard, github
 from .console import FactoryError, error, info, ko, ok
 from .gitops import (
-    assert_main_ready, branch_exists, git, git_ok, pending_branches, req_id,
+    assert_main_ready, branch_exists, git, git_ok, git_out, pending_branches, req_id, requirement_file,
 )
 from .graph import build_graph, recursion_limit
 from .settings import (
@@ -33,6 +33,9 @@ Commands:
   approve <branch | issue>                a human approves the tested branch: merge -> regression
   reject  <branch | issue> "<comment>"    a human rejects it: the implementer fixes it from the
                                           comment, then test -> human validation again
+  revise  <branch | issue>                a human revised its requirement, written in place in the
+                                          main checkout: check -> the implementer brings the branch
+                                          in line -> test -> human validation again
   sync                                    on GitHub: end the pipelines whose pull request was merged
                                           (then regression) or closed there, and give the open issues
                                           to the dashboard
@@ -46,12 +49,12 @@ Commands:
 The product repository is the git repository the command is started from (a fresh git init is
 enough). Requirement paths are relative to it. Runtime state: ~/.local/state/softwarefactory/.
 
-When its origin is on github.com, "run" and "update" need the issue that asks for the requirement
-(--issue), and the tested branch waits for its validation as a pull request, merged by "approve".
+When its origin is on github.com, "run" and "update" need the issue of the requirement (--issue: issue 12
+is REQ-012), and the tested branch waits for its validation as a pull request, merged by "approve".
 
 Options:
-  --issue N              on GitHub, the open issue labeled "factory" the pull request closes
-                         (the ID of a new requirement is its number: issue 12 is REQ-012)
+  --issue N              on GitHub, the open issue labeled "factory" of the requirement, which the
+                         pull request closes (issue 12 is REQ-012)
   --max-attempts N       test attempts per branch, 1 = no automatic fix (default 3)
   --interval SECONDS     polling interval for "watch" (default 30)
   --permission-mode M    Claude Code permission mode for the agents (default auto)
@@ -60,13 +63,15 @@ Options:
 The pipelines of a product run one at a time: a command waits for the one running to end.
 Do not run "run" and "watch" at the same time: both would test the same branch.
 
-Exit codes: 0 done, 1 pipeline stopped, 2 usage or environment error,
-            3 waiting for human validation (then run "approve" or "reject")."""
+Exit codes: 0 done, 1 pipeline stopped, or revision refused by the check (the branch still waits as it
+            was), 2 usage or environment error, 3 waiting for human validation (then run "approve",
+            "reject" or "revise")."""
 
 OPTIONS = {"--max-attempts": "max_attempts", "--interval": "interval", "--permission-mode": "permission_mode",
            "--port": "port", "--issue": "issue"}
 # REFUSED: still waiting for a human, after GitHub could not publish or merge the branch
-DONE, FAILED, WAITING, REFUSED = "done", "failed", "waiting", "refused"
+# UNREVISED: still waiting for a human, as it was, after the check refused a revised requirement
+DONE, FAILED, WAITING, REFUSED, UNREVISED = "done", "failed", "waiting", "refused", "unrevised"
 EXIT_WAITING = 3
 
 
@@ -169,7 +174,7 @@ def initial_state(opts: dict) -> dict:
         if not BRANCH_PATTERN.match(target):
             raise FactoryError("Usage: factory.sh test <REQ-xxx-kebab-title>")
         state.update(branch=target, attempt=1, stale=0)
-    elif command in ("approve", "reject"):
+    elif command in ("approve", "reject", "revise"):
         if not target or (command == "reject" and not opts["comment"].strip()):
             raise UsageError
         state["branch"] = target
@@ -194,7 +199,7 @@ def check_issue(state: dict, issue: int | str) -> None:
             raise FactoryError("The origin of the product is on GitHub: give the issue that asks for it, --issue N.")
         return
     expected = github.issue_requirement(issue)
-    if state["command"] == "run" and req_id(state["target"]) != expected:
+    if state["command"] in ("run", "update") and req_id(state["target"]) != expected:
         raise FactoryError(f"The requirement of issue #{issue} is {expected}, not {req_id(state['target'])}.")
     github.check_issue(issue)
     state["issue"] = issue
@@ -229,13 +234,13 @@ def invoke(app, saver, graph_input, config: dict, rid: str | None) -> str:
     try:
         values = app.invoke(graph_input, config)
         if is_waiting(app, config):
-            result = REFUSED if values.get("refused") else WAITING
+            result = REFUSED if values.get("refused") else UNREVISED if values.get("unrevised") else WAITING
         elif not values.get("failed"):
             result = DONE
     finally:
-        if result not in (WAITING, REFUSED):
+        if result not in (WAITING, REFUSED, UNREVISED):
             saver.delete_thread(config["configurable"]["thread_id"])
-        board.end(WAITING if result == REFUSED else result)
+        board.end(WAITING if result in (REFUSED, UNREVISED) else result)
     return result
 
 
@@ -309,8 +314,23 @@ def decide(app, saver, opts: dict) -> str:
         waiting = waiting_threads(app, saver)
         for branch, thread_id in waiting.items():
             if branch == target or (issue and values_of(app, thread_id).get("issue") == issue):
+                if opts["command"] == "revise":
+                    check_revision(branch)
                 return resume(app, saver, branch, thread_id, opts["command"], opts["comment"])
         raise FactoryError(f"No pipeline is waiting for human validation of {f'issue #{issue}' if issue else target}.")
+
+
+def check_revision(branch: str) -> None:
+    """The new version of the requirement of the branch is in the main checkout, which is ready for it."""
+    file = requirement_file(branch, req_id(branch))
+    if not file:
+        raise FactoryError(f"{branch} has no requirement file.")
+    # for an update, the checkout has the version of master as long as nothing was written
+    written = git_out("status", "--porcelain", "--untracked-files=all", "--", file) != ""
+    unchanged = git_out("hash-object", "--", file) == git_out("rev-parse", f"{branch}:{file}")
+    if not (PRODUCT / file).is_file() or not written or unchanged:
+        raise FactoryError(f"Write the new version of its requirement in {file} first.")
+    assert_main_ready(file)
 
 
 def resume(app, saver, branch: str, thread_id: str, decision: str, comment: str = "") -> str:
@@ -382,7 +402,7 @@ def main(argv: list[str]) -> int:
             app = build_graph(saver)
             if opts["command"] == "watch":
                 watch(app, saver, opts)
-            elif opts["command"] in ("approve", "reject"):
+            elif opts["command"] in ("approve", "reject", "revise"):
                 result = decide(app, saver, opts)
             elif opts["command"] == "sync":
                 result = sync(app, saver)
@@ -408,5 +428,9 @@ def main(argv: list[str]) -> int:
     if result == REFUSED:
         info("The branch still waits for human validation: once GitHub is back in order, approve it again.")
         return 2
+    if result == UNREVISED:
+        ko("The revised requirement was not taken: it stays in the main checkout, uncommitted, and the branch "
+           "still waits for human validation as it was.")
+        return 1
     ko("Pipeline stopped.")
     return 1

@@ -55,6 +55,16 @@ You are given an existing branch and either a failure report from the tester, or
 2. Read the report and fix the code or the tests, or make the changes the reviewer asked for. Do not change the requirement to make it pass.
 3. Run the whole suite again, commit (`<ID>: fix - <summary>`), then `git switch master`.
 
+## Mode: revision
+
+You are given a branch waiting for human validation whose requirement was revised: the factory committed the new version on it, with its `kind`, in the branch's last commit.
+
+1. `git switch <branch>`
+2. Read the change of the requirement (`git show HEAD`) and the other merged requirements.
+3. Bring the branch in line with the new version, as in "Mode: update", step 5: what it asks, nothing it no longer asks for. Do not change the requirement.
+4. Run the whole test suite, if one exists. It must pass.
+5. If you changed anything, commit it (`<ID>: revise - <summary>`). Then `git switch master`.
+
 ## Mode: conflict
 
 You are given a branch whose merge into `master` conflicts, because `master` moved since the branch was created.
