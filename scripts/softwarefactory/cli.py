@@ -3,8 +3,8 @@ import re
 import shutil
 import sys
 import time
-from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
@@ -12,11 +12,13 @@ from langgraph.types import Command
 from . import board, dashboard, github
 from .console import FactoryError, error, info, ko, ok
 from .gitops import (
-    assert_main_ready, branch_exists, git, git_ok, git_out, pending_branches, req_id, requirement_file,
+    assert_main_ready, branch_exists, git, git_ok, git_out, ignore_factory_dir, pending_branches, req_id,
+    requirement_file,
 )
 from .graph import build_graph, recursion_limit
+from .locks import main_lock, requirement_lock
 from .settings import (
-    BRANCH_PATTERN, CHECKPOINTS_FILE, LOCK_FILE, MAIN_BRANCH, PRODUCT, REPORT_DIR, ROOT, WORKTREE_ROOT,
+    BRANCH_PATTERN, CHECKPOINTS_FILE, MAIN_BRANCH, PRODUCT, REPORT_DIR, ROOT, WORKTREE_ROOT,
 )
 
 USAGE = """\
@@ -60,7 +62,9 @@ Options:
   --permission-mode M    Claude Code permission mode for the agents (default auto)
   --port N               port of the dashboard on localhost (default 8085)
 
-The pipelines of a product run one at a time: a command waits for the one running to end.
+The pipelines of a product run at the same time, each one in the worktree of its requirement, on its
+branch: .factory/worktree/<branch> in the product, ignored by git. They take turns for the consistency
+checks and the merges only, and a requirement has one pipeline at a time.
 Do not run "run" and "watch" at the same time: both would test the same branch.
 
 Exit codes: 0 done, 1 pipeline stopped, or revision refused by the check (the branch still waits as it
@@ -138,6 +142,7 @@ def check_environment() -> None:
     if not branch_exists(MAIN_BRANCH):
         raise FactoryError(f"Branch '{MAIN_BRANCH}' does not exist in {PRODUCT}.")
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    ignore_factory_dir()
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
 
 
@@ -155,8 +160,16 @@ def initial_state(opts: dict) -> dict:
     elif command == "run":
         if not target:
             raise UsageError
+        target = target.removeprefix("./")
         if not (PRODUCT / target).is_file():
             raise FactoryError(f"File not found in {PRODUCT}: {target}")
+        # the name of the file is the name of the branch of the requirement
+        branch = Path(target).stem
+        if not (target.startswith("requirements/") and target.endswith(".md") and BRANCH_PATTERN.match(branch)):
+            raise FactoryError(f"{target}: a requirement is requirements/<REQ-xxx>-<short-kebab-title>.md.")
+        if branch_exists(branch):
+            raise FactoryError(f"Branch {branch} already exists: factory.sh test {branch} takes it up.")
+        state["target"] = target
     elif command == "update":
         if not target:
             raise UsageError
@@ -168,7 +181,7 @@ def initial_state(opts: dict) -> dict:
             raise FactoryError(f"{target} is not on {MAIN_BRANCH}: only a merged requirement can be updated.")
         if git_ok("diff", "--quiet", MAIN_BRANCH, "--", target):
             raise FactoryError(f"{target} has no change compared with {MAIN_BRANCH}: edit it first.")
-        assert_main_ready(target)
+        assert_main_ready()
         state["target"] = target
     elif command == "test":
         if not BRANCH_PATTERN.match(target):
@@ -213,16 +226,22 @@ def is_waiting(app, config: dict) -> bool:
     return any(task.interrupts for task in app.get_state(config).tasks)
 
 
-def threads_by_branch(app, saver) -> dict[str, str]:
-    """The pipelines kept by the checkpointer (running, or waiting for a human), by branch. A thread
-    is deleted as soon as its pipeline ends."""
+def threads(app, saver) -> dict[str, dict]:
+    """The values of the pipelines kept by the checkpointer (running, or waiting for a human), by thread. A
+    thread is deleted as soon as its pipeline ends."""
     thread_ids = {checkpoint.config["configurable"]["thread_id"] for checkpoint in saver.list(None)}
-    threads = {}
-    for thread_id in sorted(thread_ids):
-        branch = app.get_state(thread_config(thread_id)).values.get("branch")
-        if branch:
-            threads[branch] = thread_id
-    return threads
+    return {thread_id: values_of(app, thread_id) for thread_id in sorted(thread_ids)}
+
+
+def threads_by_branch(app, saver) -> dict[str, str]:
+    return {values["branch"]: thread_id for thread_id, values in threads(app, saver).items() if values.get("branch")}
+
+
+def requirement_of(values: dict) -> str | None:
+    """The requirement a pipeline runs on, None for a regression alone."""
+    subject = values.get("branch") or values.get("target")
+    match = re.match(r"REQ-[0-9]{3,}", Path(subject).name) if subject else None
+    return match.group(0) if match else None
 
 
 def invoke(app, saver, graph_input, config: dict, rid: str | None) -> str:
@@ -244,39 +263,6 @@ def invoke(app, saver, graph_input, config: dict, rid: str | None) -> str:
     return result
 
 
-def try_lock(lock) -> bool:
-    """An exclusive lock on the file, released when it is closed, also when the process is killed."""
-    if sys.platform == "win32":
-        import msvcrt
-        lock.seek(0)
-        try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-    import fcntl
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
-
-
-@contextmanager
-def pipeline_lock(wait: bool = True):
-    """One pipeline at a time in a product: they all work in its main checkout, and a decision taken on
-    the dashboard may resume one while another runs. Gives whether it has the lock: always, if it waits."""
-    with LOCK_FILE.open("a") as lock:
-        if not try_lock(lock):
-            if not wait:
-                yield False
-                return
-            info("Another pipeline of this product is running: waiting for it to end...")
-            while not try_lock(lock):
-                time.sleep(1)
-        yield True
-
-
 def waiting_threads(app, saver) -> dict[str, str]:
     """The pipelines waiting for a human, by branch."""
     return {branch: thread_id for branch, thread_id in threads_by_branch(app, saver).items()
@@ -289,35 +275,48 @@ def values_of(app, thread_id: str) -> dict:
 
 def start(app, saver, state: dict) -> str:
     branch, issue = state.get("branch"), state.get("issue")
-    with pipeline_lock():
-        threads = threads_by_branch(app, saver)
+    rid = requirement_of(state)
+    with requirement_lock(rid or "regress"):
         waiting = waiting_threads(app, saver)
         if branch in waiting:
             raise FactoryError(f"A pipeline is already waiting for human validation on {branch}.")
-        if branch in threads:
-            # nothing else runs while the lock is held: that pipeline was killed
-            saver.delete_thread(threads[branch])
         for other, thread_id in waiting.items():
             if issue and values_of(app, thread_id).get("issue") == issue:
                 raise FactoryError(f"Issue #{issue} already waits for human validation, on {other}.")
+        for thread_id, values in threads(app, saver).items():
+            # nothing else runs on the requirement while its lock is held: that pipeline was killed
+            if requirement_of(values) == rid and thread_id not in waiting.values():
+                saver.delete_thread(thread_id)
         if github.repo() and state["command"] != "check":
-            github.sync_master(state["target"] if state["command"] == "update" else None)
+            with main_lock():
+                github.sync_master()
         config = thread_config(f"{state['command']}-{datetime.now():%Y%m%d-%H%M%S-%f}", state["max_attempts"])
-        subject = branch or state["target"]
-        return invoke(app, saver, state, config, req_id(subject) if subject else None)
+        return invoke(app, saver, state, config, rid)
+
+
+def waiting_for(app, saver, target: str, issue: int | None) -> tuple[str, str] | None:
+    """The branch and the thread of the pipeline waiting for a human validation of the branch target, or of
+    the branch of the issue."""
+    for branch, thread_id in waiting_threads(app, saver).items():
+        if branch == target or (issue and values_of(app, thread_id).get("issue") == issue):
+            return branch, thread_id
+    return None
 
 
 def decide(app, saver, opts: dict) -> str:
     """Resumes the pipeline that waits for a human validation of the branch, or of the branch of the issue."""
     target, issue = opts["target"], issue_number(opts["target"])
-    with pipeline_lock():
-        waiting = waiting_threads(app, saver)
-        for branch, thread_id in waiting.items():
-            if branch == target or (issue and values_of(app, thread_id).get("issue") == issue):
+    found = waiting_for(app, saver, target, issue)
+    if found:
+        with requirement_lock(req_id(found[0])):
+            # another decision may have resumed it while this one waited for the lock
+            found = waiting_for(app, saver, target, issue)
+            if found:
+                branch, thread_id = found
                 if opts["command"] == "revise":
                     check_revision(branch)
                 return resume(app, saver, branch, thread_id, opts["command"], opts["comment"])
-        raise FactoryError(f"No pipeline is waiting for human validation of {f'issue #{issue}' if issue else target}.")
+    raise FactoryError(f"No pipeline is waiting for human validation of {f'issue #{issue}' if issue else target}.")
 
 
 def check_revision(branch: str) -> None:
@@ -330,7 +329,7 @@ def check_revision(branch: str) -> None:
     unchanged = git_out("hash-object", "--", file) == git_out("rev-parse", f"{branch}:{file}")
     if not (PRODUCT / file).is_file() or not written or unchanged:
         raise FactoryError(f"Write the new version of its requirement in {file} first.")
-    assert_main_ready(file)
+    assert_main_ready()
 
 
 def resume(app, saver, branch: str, thread_id: str, decision: str, comment: str = "") -> str:
@@ -340,19 +339,19 @@ def resume(app, saver, branch: str, thread_id: str, decision: str, comment: str 
 
 def sync(app, saver) -> str | None:
     """Records the open issues for the dashboard, then resumes the pipelines whose pull request was merged or
-    closed on GitHub; None if there is none. Does not wait for a running pipeline: the dashboard calls it again
-    and again."""
+    closed on GitHub; None if there is none. Skips a pipeline that runs: the dashboard calls it again and
+    again."""
     if not github.repo():
         raise FactoryError("sync: the origin of the product is not on GitHub.")
     board.record_issues(github.open_issues())
     results = []
-    with pipeline_lock(wait=False) as locked:
-        if not locked:
-            return None
-        for branch, thread_id in waiting_threads(app, saver).items():
-            pr = values_of(app, thread_id).get("pr")
-            decision = {"MERGED": "merged", "CLOSED": "closed"}.get(github.pr_state(pr)) if pr else None
-            if decision:
+    for branch, thread_id in waiting_threads(app, saver).items():
+        pr = values_of(app, thread_id).get("pr")
+        decision = {"MERGED": "merged", "CLOSED": "closed"}.get(github.pr_state(pr)) if pr else None
+        if not decision:
+            continue
+        with requirement_lock(req_id(branch), wait=False) as locked:
+            if locked and is_waiting(app, thread_config(thread_id)):
                 results.append(resume(app, saver, branch, thread_id, decision))
     if not results:
         return None
@@ -426,7 +425,7 @@ def main(argv: list[str]) -> int:
         ok("Waiting for human validation: scripts/factory.sh approve <branch>, or reject <branch> \"<comment>\".")
         return EXIT_WAITING
     if result == REFUSED:
-        info("The branch still waits for human validation: once GitHub is back in order, approve it again.")
+        info("The branch still waits for human validation: once the problem above is solved, approve it again.")
         return 2
     if result == UNREVISED:
         ko("The revised requirement was not taken: it stays in the main checkout, uncommitted, and the branch "

@@ -13,6 +13,10 @@ When the origin of the product is on GitHub (github.py), the tested branch is pu
 before the pause, and step 4 is done by GitHub: the pull request is merged, refused as well if master moved,
 then the local master follows. An error of GitHub brings the pipeline back to the pause: approving again
 tries again.
+
+The pipelines of a product run at the same time (locks.py). Once checked, a requirement is committed on its
+branch, checked out in its own worktree (.factory/worktree/<branch> in the product), where the implementer
+works until the branch is merged. Only the consistency checks and the merges use the main checkout, in turn.
 """
 
 import re
@@ -23,16 +27,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from . import board, github
-from .agents import run_agent, run_on_main, save_report
+from .agents import run_agent, run_in_worktree, save_report
 from .console import FactoryError, error, info, ko, ok, step
 from .gitops import (
-    assert_main_ready, branch_exists, git, git_ok, git_out, record_tested, req_id,
-    requirement_file, requirement_on, sha_of, worktree,
+    assert_main_ready, branch_exists, git, git_ok, git_out, record_tested, remove_requirement_worktree,
+    remove_worktree, req_id, requirement_file, requirement_on, requirement_worktree, sha_of, worktree,
 )
-from .settings import (
-    BRANCH_PATTERN, MAIN_BRANCH, MAX_STALE_RETRIES,
-    PRODUCT,
-)
+from .locks import main_lock
+from .settings import MAIN_BRANCH, MAX_STALE_RETRIES, PRODUCT, WORKTREE_ROOT
 
 
 class State(TypedDict, total=False):
@@ -64,58 +66,88 @@ class State(TypedDict, total=False):
 # ---------------------------------------------------------------- requirement stages
 
 def check(state: State) -> State:
-    """The checker also decides the kind of the requirement (the author never does)."""
+    """The checker also decides the kind of the requirement (the author never does). Once checked, the
+    requirement leaves the main checkout for a branch of its own, so that the checks that follow see it."""
     file = state["target"]
     rid = req_id(file)
+    update = state["command"] == "update"
     board.enter("check", state)
-    if state["command"] == "update":
+    if update:
         step(f"1. Consistency check and classification of the update: {file}")
         prompt = (f"Mode: update. New version to check: {file} (uncommitted change in the main checkout). "
                   f"Current version: {file} on {MAIN_BRANCH}.")
     else:
         step(f"1. Consistency check and classification: {file}")
         prompt = f"New requirement to check: {file}"
-    result = run_agent("req-checker", prompt, PRODUCT, f"check-{rid}", state["permission_mode"])
-    if result.verdict != "OK":
-        ko(f"Requirement rejected. See {result.report}")
-        return {"failed": True}
-    if result.kind not in ("feature", "constraint"):
-        ko(f"The checker did not classify the requirement (KIND: '{result.kind}'). See {result.report}")
-        return {"failed": True}
-    ok(f"No contradiction. Kind: {result.kind}.")
-    return {"kind": result.kind}
+    with main_lock():
+        assert_main_ready()
+        result = run_agent("req-checker", prompt, PRODUCT, f"check-{rid}", state["permission_mode"])
+        if result.verdict != "OK":
+            ko(f"Requirement rejected. See {result.report}")
+            return {"failed": True}
+        if result.kind not in ("feature", "constraint"):
+            ko(f"The checker did not classify the requirement (KIND: '{result.kind}'). See {result.report}")
+            return {"failed": True}
+        ok(f"No contradiction. Kind: {result.kind}.")
+        if state["command"] == "check":
+            return {"kind": result.kind}
+        branch = update_branch(rid) if update else Path(file).stem
+        open_branch(branch, file, result.kind, update)
+    return {"kind": result.kind, "branch": branch, "attempt": 1, "stale": 0}
+
+
+def update_branch(rid: str) -> str:
+    """REQ-012-update-1, or the next number that no branch has, here or on GitHub."""
+    number = 1
+    while branch_exists(f"{rid}-update-{number}") or sha_of(f"refs/remotes/origin/{rid}-update-{number}"):
+        number += 1
+    return f"{rid}-update-{number}"
+
+
+def open_branch(branch: str, file: str, kind: str, update: bool) -> None:
+    """Commits the checked requirement, with its kind, on a new branch from master, checked out in the worktree
+    of the requirement, and takes it out of the main checkout."""
+    rid = req_id(file)
+    path = WORKTREE_ROOT / branch
+    remove_worktree(path)
+    created = git("worktree", "add", "-b", branch, str(path), MAIN_BRANCH)
+    if created.returncode != 0:
+        raise FactoryError(f"Cannot create {branch} in {path}: {' '.join(created.stderr.split())}")
+    (path / file).parent.mkdir(parents=True, exist_ok=True)
+    (path / file).write_text(with_kind((PRODUCT / file).read_text(encoding="utf-8"), kind),
+                             encoding="utf-8", newline="\n")
+    git("add", "--", file, cwd=path)
+    message = f"{rid}: update the requirement" if update else f"{rid}: add the requirement"
+    if not git_ok("commit", "-q", "-m", message, cwd=path):
+        raise FactoryError(f"Cannot commit {file} on {branch}.")
+    drop_draft(file)
+    ok(f"{file} committed on {branch}, checked out in {path}.")
+
+
+def drop_draft(file: str) -> None:
+    """Takes a requirement out of the main checkout, as master has it."""
+    if git_ok("cat-file", "-e", f"{MAIN_BRANCH}:{file}"):
+        git("checkout", MAIN_BRANCH, "--", file)
+    else:
+        (PRODUCT / file).unlink(missing_ok=True)
 
 
 def implement(state: State) -> State:
-    file, kind = state["target"], state["kind"]
-    rid = req_id(file)
-    allowed = None
+    file, kind, branch = state["target"], state["kind"], state["branch"]
     board.enter("implement", state)
     if state["command"] == "update":
-        step(f"2. Implementation of the update ({kind}): {rid}")
-        prompt = (f"Mode: update. Requirement updated in place: {file} (its uncommitted change is the new "
-                  f"version; {MAIN_BRANCH} has the current one). Kind: {kind}.")
-        allowed = file
+        step(f"2. Implementation of the update ({kind}): {branch}")
+        prompt = (f"Mode: update. Branch: {branch}. Its last commit updates the requirement {file}, with its kind: "
+                  f"{kind}. {MAIN_BRANCH} has its current version.")
     else:
-        step(f"2. Implementation ({kind}): {rid}")
-        prompt = f"Mode: new requirement. Requirement to implement: {file}. Kind: {kind}."
-    result = run_on_main("implementer", prompt, f"implement-{rid}", state["permission_mode"], allowed)
+        step(f"2. Implementation ({kind}): {branch}")
+        prompt = f"Mode: new requirement. Branch: {branch}. Its last commit adds the requirement {file}, with its kind: {kind}."
+    result = run_in_worktree("implementer", branch, prompt, f"implement-{req_id(file)}", state["permission_mode"])
     if result.verdict != "DONE":
         ko(f"Implementer did not finish ({result.verdict}). See {result.report}")
         return {"failed": True}
-    if allowed and not git_ok("diff", "--quiet", "--", allowed):
-        ko(f"The edited {allowed} is still uncommitted on {MAIN_BRANCH}: "
-           "the implementer did not take it to its branch.")
-        return {"failed": True}
-    branch = result.branch
-    if not BRANCH_PATTERN.match(branch) or not branch.startswith(f"{rid}-"):
-        ko(f"Invalid branch name '{branch}' (expected {rid}-<kebab-title>).")
-        return {"failed": True}
-    if not branch_exists(branch):
-        ko(f"Branch '{branch}' was announced but does not exist.")
-        return {"failed": True}
-    ok(f"Branch {branch} proposed.")
-    return {"branch": branch, "attempt": 1, "stale": 0}
+    ok(f"{branch} implemented.")
+    return {}
 
 
 # ---------------------------------------------------------------- branch pipeline
@@ -235,28 +267,22 @@ def revise(state: State) -> State:
     file = requirement_file(branch, rid)
     board.enter("check", state)
     step(f"1. Consistency check and classification of the revision: {file}")
-    assert_main_ready(file)
-    result = run_agent("req-checker", f"Mode: revision. New version to check: {file} (in the main checkout, not "
-                       f"committed). Version under review: {file} on branch {branch}.",
-                       PRODUCT, f"check-{rid}", state["permission_mode"])
-    if result.verdict != "OK" or result.kind not in ("feature", "constraint"):
-        ko(f"Revision rejected. See {result.report}")
-        return {"unrevised": True}
-    ok(f"No contradiction. Kind: {result.kind}.")
-    text = with_kind((PRODUCT / file).read_text(encoding="utf-8"), result.kind)
-    head = sha_of(branch)
-    with worktree(head, f"revise-{branch}") as wt:
-        (wt / file).write_text(text, encoding="utf-8", newline="\n")
-        git("add", "--", file, cwd=wt)
-        if not git_ok("commit", "-q", "-m", f"{rid}: revise the requirement", cwd=wt):
+    with main_lock():
+        assert_main_ready()
+        result = run_agent("req-checker", f"Mode: revision. New version to check: {file} (in the main checkout, "
+                           f"not committed). Version under review: {file} on branch {branch}.",
+                           PRODUCT, f"check-{rid}", state["permission_mode"])
+        if result.verdict != "OK" or result.kind not in ("feature", "constraint"):
+            ko(f"Revision rejected. See {result.report}")
+            return {"unrevised": True}
+        ok(f"No contradiction. Kind: {result.kind}.")
+        path = requirement_worktree(branch)
+        (path / file).write_text(with_kind((PRODUCT / file).read_text(encoding="utf-8"), result.kind),
+                                 encoding="utf-8", newline="\n")
+        git("add", "--", file, cwd=path)
+        if not git_ok("commit", "-q", "-m", f"{rid}: revise the requirement", cwd=path):
             raise FactoryError(f"Cannot commit the revised {file} on {branch}.")
-        revised = git_out("rev-parse", "HEAD", cwd=wt)
-    if not git_ok("update-ref", f"refs/heads/{branch}", revised, head):
-        raise FactoryError(f"{branch} moved while its requirement was revised.")
-    if git_ok("cat-file", "-e", f"{MAIN_BRANCH}:{file}"):
-        git("checkout", "--", file)
-    else:
-        (PRODUCT / file).unlink()
+        drop_draft(file)
     ok(f"Revised requirement committed on {branch}.")
     if state.get("pr"):
         github.comment(state["pr"], "The requirement was revised: the branch is sent back to the implementer.\n")
@@ -286,7 +312,7 @@ def fix(state: State) -> State:
     else:
         step(f"2bis. Fix: {branch}")
         prompt = f"Mode: fix. Branch: {branch}. Tester report: {state['test_report']}"
-    result = run_on_main("implementer", prompt, f"fix-{branch}", state["permission_mode"])
+    result = run_in_worktree("implementer", branch, prompt, f"fix-{branch}", state["permission_mode"])
     if result.verdict != "DONE":
         ko(f"Fix not done ({result.verdict}). See {result.report}")
         return {"failed": True}
@@ -296,24 +322,24 @@ def fix(state: State) -> State:
 
 def merge(state: State) -> State:
     """Moves master to the tested candidate with --ff-only. Not merged when master moved since the
-    candidate was built: the candidate is stale, rebuilt and retested (not a failed attempt)."""
+    candidate was built: the candidate is stale, rebuilt and retested (not a failed attempt). Back to the
+    validation when GitHub, or the main checkout, prevents it."""
     branch, candidate = state["branch"], state["candidate"]
     board.enter("merge", state)
-    if github.repo():
-        step(f"5. Merge of the pull request: {state['pr_url']}")
+    with main_lock():
         try:
-            merged = merge_pull_request(state)
+            if github.repo():
+                step(f"5. Merge of the pull request: {state['pr_url']}")
+                merged = merge_pull_request(state)
+            else:
+                step(f"5. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
+                merged = fast_forward(candidate)
         except FactoryError as exc:
             error(str(exc))
             return {"merged": False, "refused": str(exc)}
-    else:
-        step(f"5. Fast-forward {MAIN_BRANCH} to tested candidate {candidate}")
-        assert_main_ready()
-        merged = git_ok("merge", "--ff-only", candidate)
-        if merged:
-            ok(f"{MAIN_BRANCH} is now the tested commit {candidate}.")
     git("update-ref", "-d", f"refs/factory/candidates/{branch}")
     if merged:
+        remove_requirement_worktree(branch)
         return {"merged": True}
     ko(f"{MAIN_BRANCH} moved since the candidate was built: it is stale and will be retested.")
     stale = state["stale"] + 1
@@ -321,6 +347,18 @@ def merge(state: State) -> State:
         ko(f"{MAIN_BRANCH} keeps moving; giving up on {branch} for now.")
         return {"merged": False, "stale": stale, "failed": True}
     return {"merged": False, "stale": stale}
+
+
+def fast_forward(candidate: str) -> bool:
+    """False when master moved since the candidate was built."""
+    assert_main_ready()
+    if sha_of(f"{candidate}^1") != sha_of(MAIN_BRANCH):
+        return False
+    moved = git("merge", "--ff-only", "--quiet", candidate)
+    if moved.returncode != 0:
+        raise FactoryError(f"Cannot fast-forward {MAIN_BRANCH} in the main checkout: {' '.join(moved.stderr.split())}")
+    ok(f"{MAIN_BRANCH} is now the tested commit {candidate}.")
+    return True
 
 
 def merge_pull_request(state: State) -> bool:
@@ -340,6 +378,7 @@ def merge_pull_request(state: State) -> bool:
     if state["published"] == sha_of(branch) and not git_ok("merge-base", "--is-ancestor", branch, MAIN_BRANCH):
         # squashed or rebased on GitHub: git would take the branch for one still in progress
         info(f"{branch} ({sha_of(branch)}) is not in the history of {MAIN_BRANCH}: local branch deleted.")
+        remove_requirement_worktree(branch)
         git("branch", "-D", branch)
     return True
 
@@ -352,7 +391,8 @@ def regression(state: State) -> State:
     if not merged:
         ok(f"No requirement on {MAIN_BRANCH}: nothing to regress.")
         return {}
-    with worktree(MAIN_BRANCH, "regression") as wt:
+    # a worktree of its own: the regressions of two merges may run at the same time
+    with worktree(MAIN_BRANCH, f"regression-{state['branch']}" if state.get("branch") else "regression") as wt:
         result = run_agent("regression-tester", f"Merge done. Retest every requirement present on {MAIN_BRANCH}.",
                            wt, "regression", state["permission_mode"])
     if result.verdict == "PASS":

@@ -46,10 +46,11 @@ claude
 Everything runs on your machine, when you ask for it: no GitHub Actions, no runner, no secret on GitHub.
 
 The product repository holds only its requirements (`requirements/REQ-*.md`) and the software the
-agents write for them: no file of the factory. Create it empty: the factory makes its first commit, on
-`master`, which must be its default branch. From then on, `master` moves on GitHub only, and the local one
-follows it. Reports, saved pauses and where each requirement stands go to
-`~/.local/state/softwarefactory/<project>-<hash>/`.
+agents write for them: no file of the factory is committed in it. Create it empty: the factory makes its first
+commit, on `master`, which must be its default branch. From then on, `master` moves on GitHub only, and the
+local one follows it. The factory keeps its worktrees in the product, in `.factory/`, which it has git ignore
+(in `.git/info/exclude`, not in a committed file). Reports, saved pauses and where each requirement stands go
+to `~/.local/state/softwarefactory/<project>-<hash>/`.
 
 ## Pipeline of `/sf:requirement`
 
@@ -71,7 +72,7 @@ flowchart TD
     I -->|"/sf:requirement start 12"| B["requirements/REQ-012-title.md<br/>written in the product, not committed"]
     B --> C["1 · req-checker<br/>contradiction with another requirement?<br/>kind: feature or constraint"]
     C -->|CONFLICT| X1["Stop: contradictions reported,<br/>rewording suggested"]
-    C -->|OK| D["2 · implementer<br/>branch REQ-012-title<br/>requirement + code + tests"]
+    C -->|OK| D["2 · implementer<br/>branch REQ-012-title, in its worktree<br/>code + tests"]
     D --> E["3 · candidate commit<br/>master + merge --no-ff"]
     E --> F["3 · branch-tester<br/>tests that exact commit"]
     F -->|FAIL or conflict| G["implementer fixes the branch<br/>(3 attempts by default)"]
@@ -97,9 +98,12 @@ flowchart TD
    - `feature`: observable behaviour, implemented with code and tests;
    - `constraint`: a rule on how the software is built (language, containers…). It is recorded, and
      every later requirement follows it.
-3. **Implement** (`implementer`). On its own branch `REQ-xxx-title`, it commits the requirement, the
-   code and tests whose name carries the ID. For a constraint, recording it is often all there is to
-   do.
+   Once checked, the requirement is committed on its own branch, named after its file (`REQ-012-title`, or
+   `REQ-012-update-1` for an update), and leaves the main checkout: the next checks see it there.
+3. **Implement** (`implementer`). The branch is checked out in a worktree of its own,
+   `.factory/worktree/REQ-012-title`, where the implementer commits the code and tests whose name carries
+   the ID, and makes its fixes, until the branch is merged. For a constraint, the requirement on the branch
+   is often all there is to it.
 4. **Test** (`branch-tester`). The orchestrator builds the candidate commit, `master` plus a merge of
    the branch, in a temporary worktree. The tester checks it against the requirement and runs the
    whole test suite. On a failure or a merge conflict, the implementer fixes the branch and it is
@@ -120,7 +124,7 @@ would on GitHub. The requirement follows its issue, and keeps its ID:
 
 - not started yet, `start` takes the new text;
 - merged, the issue is reopened, and `start` updates the requirement in place: it goes through the same chain,
-  and the implementer brings the code in line on a branch `REQ-012-update-…`, whose pull request closes the
+  and the implementer brings the code in line on a branch `REQ-012-update-1`, whose pull request closes the
   issue again;
 - waiting for your validation, the new version of the requirement is checked, then committed on the branch,
   and the implementer brings the branch in line with it. The branch is tested again and comes back to you.
@@ -128,8 +132,9 @@ would on GitHub. The requirement follows its issue, and keeps its ID:
 
 `comment` is for remarks on the branch, `edit` for a change of what the requirement asks.
 
-If GitHub cannot be reached when the branch is published or merged, the branch keeps waiting for you: accept
-it again later. A pull request closed without being merged stops its pipeline: `/sf:requirement start 12`
+If GitHub cannot be reached when the branch is published or merged, or a tracked file modified in the main
+checkout of the product stands in the way of the merge, the branch keeps waiting for you: accept it again once
+it is solved. A pull request closed without being merged stops its pipeline: `/sf:requirement start 12`
 takes up a branch that stopped.
 
 ## Dashboard
@@ -224,8 +229,15 @@ repository (`--help` for the details):
 On GitHub, `run` and `update` need the issue: `--issue 12`. In a repository whose `origin` is not on GitHub, these
 commands work without an issue nor a pull request: `approve` merges the branch into the local `master`.
 
-The pipelines of a product run one at a time, since they work in its checkout: a command started while
-another one runs waits for it to end.
+The pipelines of a product run at the same time, each one in the worktree of its requirement: start
+several issues, and they are implemented and tested side by side. They take turns only where they share the
+main checkout and `master`: the consistency checks, one after the other so that each one sees the requirements
+checked before it, and the merges. A requirement has one pipeline at a time: a second command on it waits for
+the first one to end. The worktree of a requirement is removed once its branch is merged; that of a pipeline
+that stopped stays, to be looked at, and `/sf:requirement start` takes it up.
+
+Tools that look for a project file in the parent folders find the product's own from a worktree of
+`.factory/`: a Cargo workspace at the root of the product, for example, must exclude `.factory`.
 
 Exit codes: `0` done, `1` pipeline stopped, or a revision refused by the check (the branch then still waits
 for your validation), `2` usage or environment error (GitHub included: the branch then still waits for your

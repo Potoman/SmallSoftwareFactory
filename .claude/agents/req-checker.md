@@ -17,7 +17,7 @@ You are given the path of a **new** requirement, or the path of a new version of
    - the `## Description` section exists and is not empty.
 2. List the existing requirements:
    - merged ones: `git ls-tree --name-only master requirements/`, read with `git show master:<path>`;
-   - in-progress ones: the other `requirements/REQ-*.md` files in the folder, and the `REQ-*` branches not merged into master (`git branch --no-merged master --list "REQ-*"`), read with `git show <branch>:<path>`. A branch already merged into master is not in progress: its requirement is the one on master.
+   - in-progress ones: the other `requirements/REQ-*.md` files in the folder, and the `REQ-*` branches not merged into master (`git branch --no-merged master --list "REQ-*"`), read with `git show <branch>:<path>`. A branch already merged into master is not in progress: its requirement is the one on master. Do not look in `.factory/`: it holds the worktrees of these branches.
 3. Check that the ID is not already used, neither on master, nor by any branch (`git branch --list "REQ-*"`, merged or not), nor by another file.
 4. Compare the new requirement with every existing requirement. Look for:
    - **contradictions**: two incompatible behaviours for the same situation (values, formats, rules, ordering, permissions…);

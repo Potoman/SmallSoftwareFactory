@@ -11,15 +11,14 @@ from pathlib import Path
 
 from . import board
 from .console import FactoryError, info
-from .gitops import assert_main_ready, sha_of
+from .gitops import git_out, requirement_worktree
 from .product import product_rules
-from .settings import MAIN_BRANCH, PRODUCT, REPORT_DIR, ROOT
+from .settings import REPORT_DIR, ROOT
 
 
 @dataclass
 class AgentResult:
     verdict: str
-    branch: str
     kind: str
     report: str
 
@@ -71,7 +70,6 @@ def run_agent(agent: str, prompt: str, workdir: Path, report_name: str, permissi
     ).stdout
     result = AgentResult(
         verdict=last_value("VERDICT", r"[A-Z]+", output) or "NONE",
-        branch=last_value("BRANCH", r"\S+", output).replace("`", ""),
         kind=last_value("KIND", r"[a-z]+", output),
         report=save_report(report_name, output),
     )
@@ -79,18 +77,15 @@ def run_agent(agent: str, prompt: str, workdir: Path, report_name: str, permissi
     return result
 
 
-def run_on_main(agent: str, prompt: str, report_name: str, permission_mode: str,
-                allowed: str | None = None) -> AgentResult:
-    """Runs an agent that works on its own branch from the main checkout of the product, and makes sure it
-    did not touch master. allowed: in update mode, the edited requirement the implementer takes to its branch."""
-    assert_main_ready(allowed)
-    before = sha_of(MAIN_BRANCH)
-    result = run_agent(agent, prompt, PRODUCT, report_name, permission_mode)
-    assert_main_ready(allowed)
-    after = sha_of(MAIN_BRANCH)
-    if before != after:
-        raise FactoryError(
-            f"The {agent} moved {MAIN_BRANCH} ({before} -> {after}). "
-            f"Only the orchestrator may update {MAIN_BRANCH}. Inspect it before going on."
-        )
+def run_in_worktree(agent: str, branch: str, prompt: str, report_name: str, permission_mode: str) -> AgentResult:
+    """Runs an agent that works on the branch of a requirement, in its worktree, and makes sure it stayed on it
+    and, if it is done, committed its work: the branch is what is tested and merged. A blocked agent may leave
+    its work there, to be inspected."""
+    path = requirement_worktree(branch)
+    result = run_agent(agent, prompt, path, report_name, permission_mode)
+    if git_out("symbolic-ref", "--quiet", "HEAD", cwd=path) != f"refs/heads/{branch}":
+        raise FactoryError(f"The {agent} left {branch} in {path}: it must stay on it. Inspect it before going on.")
+    dirty = git_out("status", "--porcelain", "--untracked-files=no", cwd=path)
+    if dirty and result.verdict == "DONE":
+        raise FactoryError(f"The {agent} left uncommitted changes in {path}. Inspect it before going on:\n{dirty}")
     return result

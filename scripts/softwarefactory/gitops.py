@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .console import FactoryError
-from .settings import BRANCH_PATTERN, MAIN_BRANCH, PRODUCT, TESTED_FILE, WORKTREE_ROOT
+from .settings import BRANCH_PATTERN, FACTORY_DIR, MAIN_BRANCH, PRODUCT, TESTED_FILE, WORKTREE_ROOT
 
 
 def git(*args: str, cwd: Path = PRODUCT) -> subprocess.CompletedProcess:
@@ -29,15 +29,16 @@ def branch_exists(branch: str, repo: Path = PRODUCT) -> bool:
     return git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=repo)
 
 
-def assert_main_ready(allowed: str | None = None, repo: Path = PRODUCT) -> None:
-    """allowed: a requirement edited in place for an update, the only change tolerated."""
+def assert_main_ready(repo: Path = PRODUCT) -> None:
+    """The main checkout is on master, with no modified tracked file but requirements: the drafts of the
+    requirements about to be checked."""
     if git_out("rev-parse", "--abbrev-ref", "HEAD", cwd=repo) != MAIN_BRANCH:
         if not git_ok("switch", "-q", MAIN_BRANCH, cwd=repo):
             raise FactoryError(f"Cannot switch the main checkout of {repo} to {MAIN_BRANCH}.")
     dirty = [
         line
         for line in git_out("status", "--porcelain", "--untracked-files=no", cwd=repo).splitlines()
-        if line and line != f" M {allowed}"
+        if line and not line[3:].startswith("requirements/")
     ]
     if dirty:
         raise FactoryError(
@@ -68,19 +69,52 @@ def requirement_on(ref: str, rid: str) -> tuple[str, str]:
     return title.group(1) if title else ref, description.group(1).strip() if description else ""
 
 
+def ignore_factory_dir() -> None:
+    """The worktrees of the factory are in the product: git must ignore them, without a file of the factory
+    being committed in the product."""
+    exclude = PRODUCT / git_out("rev-parse", "--git-path", "info/exclude")
+    lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.is_file() else []
+    if f"/{FACTORY_DIR}/" not in lines:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("".join(f"{line}\n" for line in [*lines, f"/{FACTORY_DIR}/"]), encoding="utf-8")
+
+
+def remove_worktree(path: Path) -> None:
+    git("worktree", "remove", "--force", str(path))
+    shutil.rmtree(path, ignore_errors=True)
+    git("worktree", "prune")
+
+
 @contextmanager
 def worktree(ref: str, name: str):
     """A temporary worktree, always detached (a branch cannot be checked out twice)."""
     path = WORKTREE_ROOT / name
-    git("worktree", "remove", "--force", str(path))
-    shutil.rmtree(path, ignore_errors=True)
-    git("worktree", "prune")
+    remove_worktree(path)
     if not git_ok("worktree", "add", "--detach", str(path), ref):
         raise FactoryError(f"Cannot create worktree {path} at {ref}.")
     try:
         yield path
     finally:
-        git("worktree", "remove", "--force", str(path))
+        remove_worktree(path)
+
+
+def requirement_worktree(branch: str) -> Path:
+    """The worktree of a requirement in progress, checked out on its branch, from its consistency check to its
+    merge. Created again if it is missing."""
+    path = WORKTREE_ROOT / branch
+    # a worktree has a .git file; without it, git would answer for the main checkout around it
+    if (path / ".git").is_file() and git_out("symbolic-ref", "--quiet", "HEAD", cwd=path) == f"refs/heads/{branch}":
+        return path
+    remove_worktree(path)
+    created = git("worktree", "add", str(path), branch)
+    if created.returncode != 0:
+        raise FactoryError(f"Cannot check out {branch} in {path}: {' '.join(created.stderr.split())}")
+    return path
+
+
+def remove_requirement_worktree(branch: str) -> None:
+    if (WORKTREE_ROOT / branch).exists():
+        remove_worktree(WORKTREE_ROOT / branch)
 
 
 def unmerged_branches(repo: Path = PRODUCT) -> list[str]:

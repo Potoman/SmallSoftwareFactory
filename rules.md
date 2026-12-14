@@ -3,6 +3,7 @@
 You work in a product repository built by SoftwareFactory, from the requirements written in its `requirements/`. The factory (its orchestrator, its agents and these rules) is a Claude Code plugin that lives elsewhere, and gives you these rules with your instructions:
 
 - The product repository holds only its requirements (`requirements/REQ-*.md`) and the software built for them. Never write or commit a file of the factory in it: no `CLAUDE.md`, no requirement template, nothing of the factory's runtime.
+- The factory keeps its worktrees in the folder `.factory/` of the product, which git ignores: one for each requirement in progress, on its branch, and those of the tests. Never commit it, and never read or change a worktree other than the one you work in.
 - It has no `CLAUDE.md`, and you never write one in it.
 - Its tech stack is defined by its `kind: constraint` requirements, and then by the build files of the code already written.
 

@@ -56,9 +56,8 @@ def default_branch() -> str:
     return (json.loads(view)["defaultBranchRef"] or {}).get("name", "")
 
 
-def sync_master(allowed: str | None = None) -> None:
-    """Brings the local master up to the one of GitHub, the only place where it moves. allowed: see
-    assert_main_ready."""
+def sync_master() -> None:
+    """Brings the local master up to the one of GitHub, the only place where it moves. Under the main lock."""
     default = default_branch()
     if not default:
         info(f"The GitHub repository is empty: pushing {MAIN_BRANCH}.")
@@ -72,7 +71,7 @@ def sync_master(allowed: str | None = None) -> None:
         return
     if not git_ok("merge-base", "--is-ancestor", MAIN_BRANCH, REMOTE_MAIN):
         raise FactoryError(f"The local {MAIN_BRANCH} has commits that are not on GitHub: push them, or drop them.")
-    assert_main_ready(allowed)
+    assert_main_ready()
     moved = git("merge", "--ff-only", "--quiet", REMOTE_MAIN)
     if moved.returncode != 0:
         raise FactoryError(f"Cannot bring {MAIN_BRANCH} up to GitHub: {' '.join(moved.stderr.split())}")

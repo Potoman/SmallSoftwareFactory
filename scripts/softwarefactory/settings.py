@@ -1,7 +1,6 @@
 import hashlib
 import os
 import re
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,13 +12,15 @@ MAX_STALE_RETRIES = 3
 PRODUCT = Path(os.environ.get("SF_PRODUCT") or Path.cwd()).resolve()
 PRODUCT_ID = f"{PRODUCT.name}-{hashlib.sha256(str(PRODUCT).encode()).hexdigest()[:8]}"
 
-# Nothing is written in the plugin (Claude Code may replace its folder) nor in the product (it holds only
-# its requirements and its software): the runtime state of each product has a folder of its own.
+# Nothing is written in the plugin (Claude Code may replace its folder), and the product commits only its
+# requirements and its software: the runtime state of each product has a folder of its own.
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "softwarefactory" / PRODUCT_ID
 REPORT_DIR = STATE_DIR / "reports"
 BOARD_DIR = STATE_DIR / "board"
-LOCK_FILE = STATE_DIR / "pipeline.lock"
+LOCK_DIR = STATE_DIR / "locks"
 TESTED_FILE = STATE_DIR / "tested.txt"
 CHECKPOINTS_FILE = STATE_DIR / "checkpoints.sqlite"
-# short: on Windows, a path is limited to 260 characters, and the product's own build folders come on top
-WORKTREE_ROOT = Path(tempfile.gettempdir()) / "sf-worktrees" / PRODUCT_ID
+# The worktrees, in the product, ignored by git (.git/info/exclude): one for each requirement in progress, on
+# its branch, and the temporary ones of the tests.
+FACTORY_DIR = ".factory"
+WORKTREE_ROOT = PRODUCT / FACTORY_DIR / "worktree"
