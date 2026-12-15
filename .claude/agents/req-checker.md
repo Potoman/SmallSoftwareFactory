@@ -24,7 +24,7 @@ You are given the path of a **new** requirement, or the path of a new version of
    - **silent redefinitions**: the new requirement changes an already specified behaviour without saying so;
    - **blocking ambiguities**: a point the implementer would have to guess.
 
-Do not report simple compatible overlaps: two requirements may talk about the same topic.
+Do not report compatible overlaps: two requirements may talk about the same topic, and one may extend another (a new case, option or command, or a point the other leaves open) without contradicting it.
 
 5. **Classify** the new requirement. The author never says which kind it is: you decide.
    - `feature`: a behaviour of the software that a user or caller can observe (inputs, outputs, rules, errors). It needs application code.

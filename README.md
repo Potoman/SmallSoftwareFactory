@@ -90,7 +90,9 @@ flowchart TD
 
 1. **Write.** Describe the need in any language, in Claude Code with `new`, or on GitHub in an issue you
    label `factory`. Nothing starts yet: you can write several, even while the chain runs on another one, and
-   change them, on GitHub or with `edit`. `start` writes the requirement in English from the issue as it then is, without adding
+   change them, on GitHub or with `edit`. `new` creates no issue for a need that contradicts an existing one,
+   and offers to edit that one instead; a need that only adds to an issue is a new issue, since a small
+   requirement is easier to implement and test. `start` writes the requirement in English from the issue as it then is, without adding
    anything, and leaves it uncommitted. Its ID is the number of the issue: `REQ-012` for issue 12. A requirement
    has a title and a description, and never says how to implement or test it.
 2. **Check** (`req-checker`). It looks for a contradiction with the merged requirements and those in
