@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Board, Card, CardState, Column } from "../shared/board.ts";
 import { ChangeList, DiffDialog } from "./Changes.tsx";
-import { DecisionForm } from "./Decision.tsx";
+import { DecisionForm, StartForm } from "./Decision.tsx";
 
 const REFRESH_MS = 2000;
 
@@ -171,6 +171,16 @@ function CardView({ card, column, context }: { card: Card; column: Column["id"];
         <DecisionForm
           key={branch}
           branch={branch}
+          decide={context.decide}
+          decision={card.decision}
+          refused={card.refused}
+          onSent={context.refresh}
+        />
+      )}
+      {column === "todo" && card.startIssue !== undefined && (
+        <StartForm
+          key={card.startIssue}
+          issue={card.startIssue}
           decide={context.decide}
           decision={card.decision}
           refused={card.refused}

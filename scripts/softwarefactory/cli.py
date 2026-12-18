@@ -10,10 +10,11 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from . import board, dashboard, github
+from .agents import run_agent
 from .console import FactoryError, error, info, ko, ok
 from .gitops import (
     assert_main_ready, branch_exists, git, git_ok, git_out, ignore_factory_dir, pending_branches, req_id,
-    requirement_file,
+    requirement_file, unmerged_branches,
 )
 from .graph import build_graph, recursion_limit
 from .locks import main_lock, requirement_lock
@@ -30,6 +31,9 @@ Commands:
                                           -> regression
   update  <requirements/REQ-xxx-....md>   same chain for a merged requirement edited in place
                                           (its uncommitted change is the new version)
+  start   <issue>                         on GitHub: the req-writer writes the requirement of the issue
+                                          (a new one, or an update of the merged one), then "run" or
+                                          "update"; or "test" to take up the unmerged branch of the issue
   test    <REQ-xxx-kebab-title>           test -> human validation -> merge -> regression
                                           for an existing branch
   approve <branch | issue>                a human approves the tested branch: merge -> regression
@@ -191,6 +195,10 @@ def initial_state(opts: dict) -> dict:
         if not target or (command == "reject" and not opts["comment"].strip()):
             raise UsageError
         state["branch"] = target
+    elif command == "start":
+        # the state of its pipeline is known once the requirement is written: see prepare_start
+        if not issue_number(target):
+            raise UsageError
     elif command not in ("regress", "watch", "sync") or (command == "sync" and target):
         raise UsageError
 
@@ -216,6 +224,75 @@ def check_issue(state: dict, issue: int | str) -> None:
         raise FactoryError(f"The requirement of issue #{issue} is {expected}, not {req_id(state['target'])}.")
     github.check_issue(issue)
     state["issue"] = issue
+
+
+def prepare_start(opts: dict) -> dict:
+    """factory.sh start <issue>, as /sf:requirement start does: the state of the pipeline that takes up the
+    unmerged branch of the requirement of the issue, or that runs the chain on its requirement once written."""
+    number = issue_number(opts["target"])
+    if not github.repo():
+        raise FactoryError("The origin of the product is not on GitHub, where its issues are.")
+    view = github.issue(number)
+    github.check_issue(number, view)
+    rid = github.issue_requirement(number)
+    state = {"max_attempts": opts["max_attempts"], "permission_mode": opts["permission_mode"]}
+    branch = next((name for name in unmerged_branches()
+                   if BRANCH_PATTERN.match(name) and name.startswith(f"{rid}-")), None)
+    if branch:
+        info(f"{branch} is the unmerged branch of issue #{number}: taking up its pipeline.")
+        state.update(command="test", target=branch, branch=branch, attempt=1, stale=0)
+    else:
+        with requirement_lock(rid, wait=False) as locked:
+            if not locked:
+                raise FactoryError(f"A pipeline runs on {rid} already.")
+            # the main checkout is used in turn: no other pipeline writes or drops a requirement in it meanwhile
+            with main_lock():
+                assert_main_ready()
+                github.sync_master()
+                command, file = write_requirement(number, view, rid, opts["permission_mode"])
+        state.update(command=command, target=file)
+    check_issue(state, number)
+    return state
+
+
+def changed_files() -> set[str]:
+    """The files changed in the main checkout, untracked ones included, as git status lists them."""
+    return {line[3:] for line in git_out("status", "--porcelain", "--untracked-files=all").splitlines() if line}
+
+
+def write_requirement(number: int, view: dict, rid: str, permission_mode: str) -> tuple[str, str]:
+    """Has the req-writer write the requirement of the issue in the main checkout, from the issue as it is now:
+    a new one, or an update of the merged one. Returns the command that runs the chain on it, and its file."""
+    merged = requirement_file(MAIN_BRANCH, rid)
+    own = re.compile(rf"^requirements/{rid}-[^/]+\.md$")
+    # a draft left by a former start, which a consistency check refused: written again from the issue
+    for path in sorted(path for path in changed_files() if own.match(path)):
+        if path == merged:
+            git("checkout", MAIN_BRANCH, "--", path)
+        else:
+            (PRODUCT / path).unlink(missing_ok=True)
+        info(f"{path}: a former draft, written again from the issue.")
+    before = changed_files()
+    issue_text = f"Issue #{number}\nTitle: {view['title']}\n\nBody:\n{view['body']}"
+    if merged:
+        prompt = f"Mode: update. Merged requirement: {merged}. Bring it in line with the issue below.\n\n{issue_text}"
+    else:
+        prompt = f"Mode: new requirement. ID: {rid}.\n\n{issue_text}"
+    result = run_agent("req-writer", prompt, PRODUCT, f"write-{rid}", permission_mode)
+    written = sorted(changed_files() - before)
+    if merged and (result.verdict == "NOCHANGE" or not written):
+        raise FactoryError(f"Issue #{number} asks for nothing that its requirement {merged} does not say already.")
+    if result.verdict != "DONE":
+        raise FactoryError(f"The req-writer did not write the requirement of issue #{number} "
+                           f"({result.verdict}). See {result.report}")
+    files = [path for path in written if own.match(path)]
+    if len(files) != 1 or len(written) != 1 or (merged and files != [merged]):
+        raise FactoryError(f"The req-writer was to write the requirement of issue #{number} alone, and it changed: "
+                           f"{', '.join(written) or 'nothing'}. Inspect them before going on. See {result.report}")
+    if not merged and not BRANCH_PATTERN.match(Path(files[0]).stem):
+        raise FactoryError(f"{files[0]}: a requirement is requirements/{rid}-<short-kebab-title>.md.")
+    ok(f"{files[0]} written from issue #{number}.")
+    return ("update" if merged else "run"), files[0]
 
 
 def thread_config(thread_id: str, max_attempts: int = 1) -> dict:
@@ -407,6 +484,8 @@ def main(argv: list[str]) -> int:
                 result = sync(app, saver)
                 if not result:
                     return 0
+            elif opts["command"] == "start":
+                result = start(app, saver, prepare_start(opts))
             else:
                 result = start(app, saver, state)
     except UsageError:

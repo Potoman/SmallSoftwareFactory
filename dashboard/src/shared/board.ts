@@ -30,13 +30,16 @@ export interface Card {
   pullRequest?: string;
   /** what its branch changes, while it waits for your approval */
   changes?: Changes;
-  /** the decision you took on the board for its branch, until it is applied */
+  /** the decision you took on the board for its branch, or its start, until it is applied */
   decision?: CardDecision;
-  /** why the factory refused the last decision you took on it, while it still waits for your approval */
+  /** why the factory refused the last decision you took on it: while it still waits for your approval, or
+   * for a start, while it is still in the Todo column */
   refused?: string;
+  /** in the Todo column, the number of its open issue: the board can start the chain on it */
+  startIssue?: number;
 }
 
-export type DecisionKind = "approve" | "reject";
+export type DecisionKind = "approve" | "reject" | "start";
 
 export interface CardDecision {
   decision: DecisionKind;
@@ -44,10 +47,15 @@ export interface CardDecision {
   state: "pending" | "applying";
 }
 
+/** What the page posts to /api/start: start the chain on an issue, as "factory.sh start" would. */
+export interface StartRequest {
+  issue: number;
+}
+
 /** What the page posts to /api/decision. */
 export interface DecisionRequest {
   branch: string;
-  decision: DecisionKind;
+  decision: Exclude<DecisionKind, "start">;
   /** what the implementer has to change: required to reject */
   comment: string;
 }

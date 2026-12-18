@@ -3,8 +3,9 @@ keeps running once started, until it is stopped. Its page (dashboard/dist/) is b
 and committed: nothing is built when it starts.
 
 A decision taken on the board is applied by the server, as "factory.sh approve|reject" would, one at a
-time. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open issues
-and the pull requests merged or closed there."""
+time, and an issue started on the board as "factory.sh start" would, at once: the pipelines of a product run
+side by side. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open
+issues and the pull requests merged or closed there."""
 
 import json
 import os
@@ -161,14 +162,15 @@ def stop(port: int, quiet: bool = False) -> None:
 # ---------------------------------------------------------------- decisions
 
 class Decisions:
-    """The decisions taken on the board, by branch, until they are applied, and the last one the
-    orchestrator refused. Applied one at a time, in the order they were taken."""
+    """The decisions taken on the board until they are applied, and the last one the orchestrator refused, by
+    branch, or by issue ("#12") for a start. The approvals and the rejections are applied one at a time, in
+    the order they were taken; a start at once."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.taken: dict[str, dict] = {}
         self.refused: dict[str, dict] = {}
-        self.current: tuple[str, subprocess.Popen, Path] | None = None
+        self.running: dict[str, tuple[subprocess.Popen, Path]] = {}
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -176,51 +178,56 @@ class Decisions:
                               for branch, taken in self.taken.items()},
                     "refused": dict(self.refused)}
 
-    def record(self, branch: str, decision: str, comment: str) -> bool:
-        """False if a decision is recorded for the branch already."""
+    def record(self, key: str, decision: str, comment: str) -> bool:
+        """False if a decision is recorded for the branch, or the issue, already."""
         with self.lock:
-            if branch in self.taken:
+            if key in self.taken:
                 return False
-            self.refused.pop(branch, None)
-            self.taken[branch] = {"decision": decision, "comment": comment, "state": "pending"}
+            self.refused.pop(key, None)
+            self.taken[key] = {"decision": decision, "comment": comment, "state": "pending"}
             return True
 
     def step(self) -> None:
-        """Ends the decision applied, if its process is over, then starts the next one."""
+        """Ends the decisions applied whose process is over, then starts the pending starts, and the next
+        approval or rejection if none is applied."""
         with self.lock:
-            if self.current and self.current[1].poll() is not None:
-                self.finish(*self.current)
-                self.current = None
-            if not self.current:
-                branch = next((branch for branch, taken in self.taken.items() if taken["state"] == "pending"), None)
-                if branch:
-                    self.current = self.apply(branch, self.taken[branch])
+            for key, (process, output) in list(self.running.items()):
+                if process.poll() is not None:
+                    del self.running[key]
+                    self.finish(key, process, output)
+            reviewing = any(self.taken[key]["decision"] != "start" for key in self.running)
+            for key, taken in self.taken.items():
+                if taken["state"] != "pending" or (reviewing and taken["decision"] != "start"):
+                    continue
+                self.running[key] = self.apply(key, taken)
+                reviewing = reviewing or taken["decision"] != "start"
 
-    def apply(self, branch: str, taken: dict) -> tuple[str, subprocess.Popen, Path]:
+    def apply(self, key: str, taken: dict) -> tuple[subprocess.Popen, Path]:
         kind = taken["decision"]
-        output = STATE_DIR / f".{branch}.output"
+        arguments = {"start": [key.removeprefix("#")], "reject": [key, taken["comment"]]}.get(kind, [key])
+        output = STATE_DIR / f".{key.replace('#', 'issue-')}.output"
         with output.open("w", encoding="utf-8") as stream:
             process = subprocess.Popen(
-                [sys.executable, "-m", "softwarefactory", kind, branch, *([taken["comment"]] if kind == "reject" else [])],
+                [sys.executable, "-m", "softwarefactory", kind, *arguments],
                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
             )
         taken["state"] = "applying"
-        log(f"{branch}: {kind} started (pid {process.pid})")
-        return branch, process, output
+        log(f"{key}: {kind} started (pid {process.pid})")
+        return process, output
 
-    def finish(self, branch: str, process: subprocess.Popen, output: Path) -> None:
+    def finish(self, key: str, process: subprocess.Popen, output: Path) -> None:
         """A decision the orchestrator refused (exit code 2) is reported on its card; the outcome of the
         others is on the board already."""
-        kind, code = self.taken[branch]["decision"], process.returncode
+        kind, code = self.taken[key]["decision"], process.returncode
         text = output.read_text(encoding="utf-8", errors="replace") if output.exists() else ""
-        log(f"{branch}: exit code {code}\n{text}")
+        log(f"{key}: exit code {code}\n{text}")
         if code == EXIT_REFUSED:
             lines = [line for line in text.splitlines() if line.strip()]
             errors = [line.removeprefix("ERROR: ") for line in lines if line.startswith("ERROR: ")]
             message = "\n".join(errors or lines[-15:]) or f"factory.sh {kind} stopped with exit code {code}."
-            self.refused[branch] = {"at": now(), "message": message}
+            self.refused[key] = {"at": now(), "message": message}
         output.unlink(missing_ok=True)
-        del self.taken[branch]
+        del self.taken[key]
 
 
 class Syncing:
@@ -283,6 +290,16 @@ class Dashboard:
             return f"Your decision on {branch} is being applied already."
         return None
 
+    def start(self, issue: int) -> str | None:
+        """Starts the chain on an issue of the Todo column. Returns why it is not started, if it is not."""
+        todo = next(column for column in self.read()["columns"] if column["id"] == "todo")
+        card = next((card for card in todo["cards"] if card.get("startIssue") == issue), None)
+        if not card:
+            return f"Issue #{issue} is not waiting to be started."
+        if card.get("decision") or not self.decisions.record(f"#{issue}", "start", ""):
+            return f"Issue #{issue} is being started already."
+        return None
+
 
 def handler(dashboard: Dashboard, token: str, server_holder: list):
     class Handler(BaseHTTPRequestHandler):
@@ -327,6 +344,9 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
             if method == "POST" and url.path == "/api/decision":
                 self.decide()
                 return
+            if method == "POST" and url.path == "/api/start":
+                self.start()
+                return
             if method == "POST" and url.path == "/api/stop":
                 if not secrets.compare_digest(self.headers.get("X-SF-Token", ""), token):
                     self.send(403, TEXT, "Forbidden")
@@ -361,13 +381,14 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
                 return
             self.send_file(file, TYPES.get(file.suffix, "application/octet-stream"))
 
-        def decide(self) -> None:
+        def posted(self) -> dict | None:
+            """The JSON object the board's own page posted. None, once the refusal is sent, if it is not one."""
             if not self.from_board():
                 self.send(403, TEXT, "Decisions are taken on the board's own page.")
-                return
+                return None
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 self.send(415, TEXT, "A decision is sent as JSON.")
-                return
+                return None
             length = int(self.headers.get("Content-Length") or 0)
             request = None
             if 0 < length <= MAX_BODY_BYTES:
@@ -375,8 +396,16 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
                     request = json.loads(self.rfile.read(length).decode("utf-8"))
                 except (ValueError, UnicodeDecodeError):
                     request = None
-            branch, decision, comment = (request.get(key) for key in ("branch", "decision", "comment")) \
-                if isinstance(request, dict) else (None, None, None)
+            if not isinstance(request, dict):
+                self.send(400, TEXT, "Not a decision.")
+                return None
+            return request
+
+        def decide(self) -> None:
+            request = self.posted()
+            if request is None:
+                return
+            branch, decision, comment = (request.get(key) for key in ("branch", "decision", "comment"))
             if not (isinstance(branch, str) and decision in ("approve", "reject") and isinstance(comment, str)):
                 self.send(400, TEXT, "Not a decision.")
                 return
@@ -385,6 +414,21 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
                 self.send(409, TEXT, refused)
             else:
                 self.send_json(202, {"branch": branch, "decision": decision, "comment": comment})
+
+        def start(self) -> None:
+            request = self.posted()
+            if request is None:
+                return
+            issue = request.get("issue")
+            # bool is an int in Python
+            if not (isinstance(issue, int) and not isinstance(issue, bool) and issue > 0):
+                self.send(400, TEXT, "Not an issue.")
+                return
+            refused = dashboard.start(issue)
+            if refused:
+                self.send(409, TEXT, refused)
+            else:
+                self.send_json(202, {"issue": issue})
 
         def run(self, method: str) -> None:
             try:

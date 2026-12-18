@@ -85,12 +85,19 @@ def issue_requirement(number: int) -> str:
     return f"REQ-{number:03d}"
 
 
-def check_issue(number: int) -> None:
-    issue = json.loads(gh(f"Cannot read issue #{number}", "issue", "view", str(number), "--repo", repo(),
-                          "--json", "state,labels"))
-    if issue["state"] != "OPEN":
+def issue(number: int) -> dict:
+    """Its title, body, state and labels."""
+    return json.loads(gh(f"Cannot read issue #{number}", "issue", "view", str(number), "--repo", repo(),
+                         "--json", "title,body,state,labels,url"))
+
+
+def check_issue(number: int, issue_view: dict | None = None) -> None:
+    issue_view = issue_view or issue(number)
+    if "/pull/" in issue_view.get("url", ""):
+        raise FactoryError(f"#{number} is a pull request, not an issue.")
+    if issue_view["state"] != "OPEN":
         raise FactoryError(f"Issue #{number} is closed.")
-    if LABEL not in [label["name"] for label in issue["labels"]]:
+    if LABEL not in [label["name"] for label in issue_view["labels"]]:
         raise FactoryError(f"Issue #{number} does not have the label '{LABEL}'.")
 
 

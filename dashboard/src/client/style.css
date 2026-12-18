@@ -549,7 +549,7 @@ table.patch {
   color: var(--ink-2);
 }
 
-/* Your decision on a branch waiting for your approval */
+/* Your decision on a branch waiting for your approval, or the start of a card of the Todo column */
 
 .decision {
   margin-top: 10px;

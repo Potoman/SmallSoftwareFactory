@@ -194,6 +194,8 @@ class BoardReader:
         issues = self.issues()
         cards = {column["id"]: [] for column in COLUMNS}
         ids = list(dict.fromkeys([*merged, *changed, *branches]))
+        # a card of the Todo column can be started on the board, as "factory.sh start <issue>", while its issue is open
+        open_issues = {issue["number"] for issue in issues}
         # the issues a pipeline was started on: issue 12 is REQ-012. Reopened once its requirement is merged, it
         # asks for an update, not started until a change of REQ-012 is pending again.
         started: set[int] = set()
@@ -225,6 +227,10 @@ class BoardReader:
             refused = None
             if waiting and refusal and epoch_ms(refusal["at"]) >= epoch_ms(placement.get("since") or ""):
                 refused = refusal["message"]
+            number = int(rid.removeprefix("REQ-"))
+            start_issue = number if placement["column"] == "todo" and number in open_issues else None
+            if start_issue and f"#{number}" in decisions["refused"]:
+                refused = decisions["refused"][f"#{number}"]["message"]
             cards[placement["column"]].append(without_none({
                 "id": rid,
                 "title": (requirement or {}).get("title") or branch or rid,
@@ -239,15 +245,18 @@ class BoardReader:
                 "report": (status or {}).get("report"),
                 "pullRequest": (status or {}).get("pr_url"),
                 "changes": changes(self.product, MAIN_BRANCH, branch) if waiting else None,
-                "decision": decisions["taken"].get(branch) if branch else None,
+                "decision": decisions["taken"].get(f"#{start_issue}" if start_issue else branch)
+                if start_issue or branch else None,
                 # a refusal older than the wait is about a former wait of the branch
                 "refused": refused,
+                "startIssue": start_issue,
             }))
         for issue in issues:
             number = issue["number"]
             if number in started or epoch_ms(issue.get("updatedAt")) <= ended.get(number, float("nan")):
                 continue
-            cards["todo"].append({
+            refusal = decisions["refused"].get(f"#{number}")
+            cards["todo"].append(without_none({
                 "id": f"#{number}",
                 "title": issue["title"],
                 "description": issue["body"].strip(),
@@ -255,7 +264,11 @@ class BoardReader:
                 "activity": "Not started",
                 "state": "idle",
                 "issue": issue["url"],
-            })
+                # a start taken on the board, until it is applied, and why the factory refused the last one
+                "decision": decisions["taken"].get(f"#{number}"),
+                "refused": refusal["message"] if refusal else None,
+                "startIssue": number,
+            }))
         return {
             "product": self.product_name,
             "decide": True,

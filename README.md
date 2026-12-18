@@ -69,7 +69,7 @@ A requirement is a GitHub issue labeled `factory`, for its whole life, and reach
 ```mermaid
 flowchart TD
     N(["/sf:requirement new + your need"]) -->|creates the issue| I["GitHub issue 12, label factory"]
-    I -->|"/sf:requirement start 12"| B["requirements/REQ-012-title.md<br/>written in the product, not committed"]
+    I -->|"/sf:requirement start 12<br/>or Start on the dashboard"| B["requirements/REQ-012-title.md<br/>written in the product, not committed"]
     B --> C["1 · req-checker<br/>contradiction with another requirement?<br/>kind: feature or constraint"]
     C -->|CONFLICT| X1["Stop: contradictions reported,<br/>rewording suggested"]
     C -->|OK| D["2 · implementer<br/>branch REQ-012-title, in its worktree<br/>code + tests"]
@@ -162,6 +162,13 @@ test and links to its last report and, on GitHub, to its pull request. A pipelin
 card in the column where it stopped, marked in red. A new issue appears in Todo within a minute, as `#12`, and
 becomes `REQ-012` once started. A reopened issue comes back to Todo, marked `update`.
 
+A card of the Todo column whose issue is open has a **Start** button: once you confirm, the chain runs on
+the issue, as with `/sf:requirement start 12` (`factory.sh start 12`). The `req-writer` agent writes its
+requirement in English from the issue as it then is, a new one or an update of the merged one, and the card
+follows the pipeline up to your approval. A branch the issue has already, stopped before its pull request,
+is taken up instead. If the factory cannot start it (the issue was closed, a tracked file is modified in the
+main checkout…), the card says why.
+
 A card waiting for your approval also lists the files its branch changes, with the lines added and
 removed, as `git diff --stat` does. A click on a file opens the whole diff of the branch at that file:
 `git diff master...<branch>`, the diff Claude Code shows you before asking whether to merge.
@@ -180,8 +187,9 @@ branch no longer waits for it, the card says why.
 The dashboard is a server of the orchestrator, in Python with no dependency
 (`scripts/softwarefactory/dashboard.py`), started in a process of its own: it reads the product's git
 repository and the stage of each requirement that the orchestrator records in its state, in `board/`.
-It applies your decisions itself, with the agents, as `approve` and `reject` would, one at a time; its
-log is `dashboard.log` in the state folder. Its page is a React page (`dashboard/src/`), built by Vite
+It applies your decisions itself, with the agents, as `approve` and `reject` would, one at a time, and
+starts the issues you start as `start` would, at once, since pipelines run side by side; its log is
+`dashboard.log` in the state folder. Its page is a React page (`dashboard/src/`), built by Vite
 into `dashboard/dist/`, which is committed: starting the dashboard builds nothing. After a change to
 `dashboard/src/`, build it again (Node.js needed, or a one-shot `node` container) and commit `dist/`:
 
@@ -219,6 +227,7 @@ repository (`--help` for the details):
 |---|---|
 | `run <requirement>` | the whole pipeline above for a new requirement |
 | `update <requirement>` | the same for a merged requirement edited in place |
+| `start <issue>` | on GitHub: the `req-writer` writes the requirement of the issue, a new one or an update of the merged one, then `run` or `update`; or `test` to take up the unmerged branch of the issue |
 | `check <requirement>` | consistency check and classification only |
 | `test <branch>` | test, validation, merge and regression of an existing branch |
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline (on GitHub, the number of the issue will do for `<branch>`) |
@@ -251,7 +260,7 @@ validation), `3` waiting for your validation.
 |---|---|
 | `.claude-plugin/` | the plugin manifest (`sf`) and its marketplace (`softwarefactory`) |
 | `skills/` | `/sf:requirement`, `/sf:dashboard` |
-| `.claude/agents/` | the agents run by the orchestrator: `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
+| `.claude/agents/` | the agents run by the orchestrator: `req-writer` (for a start from the dashboard or `factory.sh start`), `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
 | `rules.md` | the rules every agent follows |
 | `CLAUDE.md` | how to develop the factory itself |
 | `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git helpers, the dashboard's server) |
