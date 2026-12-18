@@ -308,6 +308,23 @@ class BoardReader:
                 "refused": refusal["message"] if refusal else None,
                 "startIssue": number,
             }))
+        # an issue being created from a need written on the board: in review, until it comes in Todo as #N
+        for key, taken in decisions["taken"].items():
+            if taken["decision"] != "new":
+                continue
+            text = taken.get("text", "").strip()
+            first = text.splitlines()[0] if text else ""
+            cards["review"].append({
+                "id": key,
+                "draft": True,
+                "reason": "writing",
+                "title": first if len(first) <= 80 else first[:79] + "…",
+                "description": text,
+                "update": False,
+                "activity": "Writing the issue from your need",
+                "state": "running",
+                "decision": {"decision": "new", "state": taken["state"]},
+            })
         return {
             "product": self.product_name,
             "decide": True,

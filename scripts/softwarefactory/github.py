@@ -106,6 +106,18 @@ def edit_issue(number: int, title: str, body: str) -> None:
        "--body-file", "-", text=body[:MAX_BODY_LENGTH])
 
 
+def create_issue(title: str, body: str) -> tuple[int, str]:
+    """Creates an issue labeled factory, and the label if the repository has none. Returns its number and URL."""
+    labels = json.loads(gh("Cannot list the labels", "label", "list", "--repo", repo(), "--search", LABEL,
+                           "--json", "name"))
+    if not any(label["name"] == LABEL for label in labels):
+        gh(f"Cannot create the label {LABEL}", "label", "create", LABEL, "--repo", repo(),
+           "--description", "Built by SoftwareFactory")
+    url = gh("Cannot create the issue", "issue", "create", "--repo", repo(), "--label", LABEL, "--title", title,
+             "--body-file", "-", text=body[:MAX_BODY_LENGTH]).splitlines()[-1].strip()
+    return int(url.rstrip("/").rsplit("/", 1)[1]), url
+
+
 def open_issues() -> list[dict]:
     return json.loads(gh("Cannot list the issues", "issue", "list", "--repo", repo(), "--label", LABEL,
                          "--state", "open", "--limit", "500", "--json", "number,title,body,url,updatedAt"))

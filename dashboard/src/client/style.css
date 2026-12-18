@@ -188,6 +188,17 @@ h1 {
   font-weight: 600;
 }
 
+/* the empty card on top of the Todo column, where a need becomes an issue */
+.card.new-card {
+  border-style: dashed;
+}
+
+.card.new-card .decision {
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: none;
+}
+
 .card h3 {
   margin: 4px 0 8px;
   font-size: 14px;

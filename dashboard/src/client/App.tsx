@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Board, Card, CardState, Column } from "../shared/board.ts";
+import type { Board, Card, CardState, Column, Create } from "../shared/board.ts";
 import { ChangeList, DiffDialog } from "./Changes.tsx";
-import { DecisionForm, TodoForm } from "./Decision.tsx";
+import { DecisionForm, NewCard, SentStatus, TodoForm } from "./Decision.tsx";
 
 const REFRESH_MS = 2000;
 
@@ -89,7 +89,12 @@ export function App() {
       {board && (
         <main className="board">
           {board.columns.map((column) => (
-            <ColumnView key={column.id} column={column} context={context} />
+            <ColumnView
+              key={column.id}
+              column={column}
+              create={column.id === "todo" && board.create?.available ? board.create : undefined}
+              context={context}
+            />
           ))}
         </main>
       )}
@@ -98,7 +103,7 @@ export function App() {
   );
 }
 
-function ColumnView({ column, context }: { column: Column; context: CardContext }) {
+function ColumnView({ column, create, context }: { column: Column; create?: Create; context: CardContext }) {
   const heading = `column-${column.id}`;
   return (
     <section className={`column ${column.id}`} aria-labelledby={heading}>
@@ -108,12 +113,13 @@ function ColumnView({ column, context }: { column: Column; context: CardContext 
         <span className="count">{column.cards.length}</span>
       </h2>
       <div className="cards">
+        {create && <NewCard create={create} decide={context.decide} onSent={context.refresh} />}
         {column.cards.length ? (
           column.cards.map((card) => (
             <CardView key={card.id} card={card} column={column.id} context={context} />
           ))
         ) : (
-          <p className="empty">Nothing here</p>
+          !create && <p className="empty">Nothing here</p>
         )}
       </div>
     </section>
@@ -127,7 +133,7 @@ function CardView({ card, column, context }: { card: Card; column: Column["id"];
   return (
     <article className={`card ${card.state}`}>
       <div className="card-top">
-        <span className="id">{card.id}</span>
+        {!card.draft && <span className="id">{card.id}</span>}
         <span className={`tag reason ${column}`} title="Why it is in this column">
           {card.reason}
         </span>
@@ -180,6 +186,7 @@ function CardView({ card, column, context }: { card: Card; column: Column["id"];
           onSent={context.refresh}
         />
       )}
+      {card.draft && card.decision && <SentStatus decision={card.decision} decide={context.decide} />}
       {card.startIssue !== undefined && (column === "todo" || card.decision?.decision === "edit") && (
         <TodoForm
           key={card.startIssue}

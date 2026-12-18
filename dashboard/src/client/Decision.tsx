@@ -3,7 +3,9 @@ import type {
   CardDecision,
   CommentRequest,
   DecisionKind,
+  Create,
   DecisionRequest,
+  NewRequest,
   StartRequest,
 } from "../shared/board.ts";
 
@@ -11,6 +13,10 @@ const SENT: Record<DecisionKind, Record<CardDecision["state"], string>> = {
   start: {
     pending: "Started. The factory takes it in a moment…",
     applying: "The factory writes the requirement from the issue, then runs the chain on it.",
+  },
+  new: {
+    pending: "Sent. The factory takes it in a moment…",
+    applying: "The issue-editor writes the issue from your need, then it is created on GitHub and comes in Todo.",
   },
   edit: {
     pending: "Comment sent. The factory takes it in a moment…",
@@ -30,7 +36,10 @@ const NO_RUNNER =
   "The factory does not take decisions from the board right now: start the dashboard again with /sf:dashboard.";
 
 /** Posts a decision; the error the server answered with, if it refused it. */
-async function post(path: string, request: DecisionRequest | StartRequest | CommentRequest): Promise<void> {
+async function post(
+  path: string,
+  request: DecisionRequest | StartRequest | CommentRequest | NewRequest,
+): Promise<void> {
   const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -41,6 +50,93 @@ async function post(path: string, request: DecisionRequest | StartRequest | Comm
 
 function failureText(failure: unknown): string {
   return failure instanceof Error && failure.message ? failure.message : "The dashboard server does not answer.";
+}
+
+/** What the factory does with a decision taken on the board, on the card it is about. */
+export function SentStatus({ decision, decide }: { decision: CardDecision; decide: boolean }) {
+  return (
+    <div className={`decision sent ${decision.decision}`} role="status">
+      <p>{SENT[decision.decision][decision.state]}</p>
+      {!decide && decision.state === "pending" && <p className="decision-hint">{NO_RUNNER}</p>}
+    </div>
+  );
+}
+
+/** The empty card on top of the Todo column: a need written there becomes an issue, as "factory.sh new"
+ * would. Meanwhile, it is a card of the In review column, tagged writing. */
+export function NewCard({ create, decide, onSent }: { create: Create; decide: boolean; onSent: () => void }) {
+  const field = useId();
+  const [need, setNeed] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+
+  // a need the factory refused comes back here, to fix it, unless you write another one already
+  useEffect(() => {
+    if (create.text) setNeed((current) => current || create.text || "");
+  }, [create.text, create.refused]);
+
+  const hasNeed = need.trim() !== "";
+  const send = async () => {
+    if (!hasNeed || sending || !decide) return;
+    setSending(true);
+    setError(undefined);
+    try {
+      await post("/api/new", { need });
+      setNeed("");
+      onSent();
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setSending(false);
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void send();
+    }
+  };
+
+  return (
+    <article className="card new-card">
+      <div className="card-top">
+        <span className="tag reason todo">new requirement</span>
+      </div>
+      <div className="decision">
+        {create.refused && (
+          <p className="decision-error" role="alert">
+            No issue created: {create.refused}
+          </p>
+        )}
+        <label htmlFor={field}>What the product should do</label>
+        <textarea
+          id={field}
+          rows={3}
+          value={need}
+          disabled={!decide || sending}
+          placeholder="An issue is written from it on GitHub, then comes in Todo"
+          onChange={(event) => setNeed(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <div className="decision-buttons">
+          <button
+            type="button"
+            className="primary"
+            disabled={!decide || sending || !hasNeed}
+            onClick={() => void send()}
+          >
+            Create
+          </button>
+        </div>
+        {error && (
+          <p className="decision-error" role="alert">
+            {error}
+          </p>
+        )}
+        {!decide && <p className="decision-hint">{NO_RUNNER}</p>}
+      </div>
+    </article>
+  );
 }
 
 type TodoKind = "start" | "edit";
@@ -135,7 +231,6 @@ export function TodoForm({
               type="button"
               className="primary"
               disabled={!decide || sending || !hasComment}
-              title={hasComment ? "Ctrl+Enter" : "Write your comment first"}
               onClick={sendComment}
             >
               Send comment

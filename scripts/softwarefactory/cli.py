@@ -34,6 +34,9 @@ Commands:
   start   <issue>                         on GitHub: the req-writer writes the requirement of the issue
                                           (a new one, or an update of the merged one), then "run" or
                                           "update"; or "test" to take up the unmerged branch of the issue
+  new     "<need>"                        on GitHub: the issue-editor writes an issue from the need, unless
+                                          it contradicts an open issue or a merged requirement, and the
+                                          issue is created, labeled factory; nothing starts
   edit    <issue> "<comment>"             on GitHub: the issue-editor rewrites an issue not started yet
                                           from the comment, and the issue is updated; nothing starts
   test    <REQ-xxx-kebab-title>           test -> human validation -> merge -> regression
@@ -204,6 +207,9 @@ def initial_state(opts: dict) -> dict:
     elif command == "edit":
         if not issue_number(target) or not opts["comment"].strip():
             raise UsageError
+    elif command == "new":
+        if not target.strip():
+            raise UsageError
     elif command not in ("regress", "watch", "sync") or (command == "sync" and target):
         raise UsageError
 
@@ -277,7 +283,7 @@ def edit_issue(opts: dict) -> None:
     with requirement_lock(rid, wait=False) as locked:
         if not locked:
             raise FactoryError(f"A pipeline runs on {rid}: change the issue once it is over.")
-        prompt = (f"Issue #{number}\nTitle: {view['title']}\n\nBody:\n{view['body']}\n\n"
+        prompt = (f"Mode: comment.\n\nIssue #{number}\nTitle: {view['title']}\n\nBody:\n{view['body']}\n\n"
                   f"Comment of the user, the change to apply:\n{comment}")
         result = run_agent("issue-editor", prompt, PRODUCT, f"edit-{rid}", opts["permission_mode"])
         if result.verdict == "NOCHANGE":
@@ -291,6 +297,40 @@ def edit_issue(opts: dict) -> None:
         board.record_issues(github.open_issues())
     ok(f"Issue #{number} rewritten: {title}")
     print(body, flush=True)
+
+
+def create_issue(opts: dict) -> None:
+    """factory.sh new "<need>": the issue-editor writes an issue from the need, unless it contradicts an open
+    issue or a merged requirement, and the issue is created on GitHub, labeled factory. Nothing starts."""
+    need = opts["target"].strip()
+    if not github.repo():
+        raise FactoryError("The origin of the product is not on GitHub, where its issues are.")
+    issues = github.open_issues()
+    listed = "\n\n".join(f"#{issue['number']} {issue['title']}\n{issue['body'].strip()}" for issue in issues)
+    merged = "\n\n".join(f"{path}\n{text.strip()}" for path, text in merged_requirements())
+    prompt = (f"Mode: new issue.\n\nNeed of the user:\n{need}\n\n"
+              f"Open issues:\n{listed or '(none)'}\n\nMerged requirements:\n{merged or '(none)'}")
+    result = run_agent("issue-editor", prompt, PRODUCT, "new-issue", opts["permission_mode"])
+    answer = Path(result.report).read_text(encoding="utf-8")
+    if result.verdict == "CONFLICT":
+        reason = answer.rsplit("VERDICT:", 1)[0].strip().splitlines()
+        raise FactoryError(f"The need contradicts what is asked already: {' '.join(reason[-3:]) or '(no detail)'}")
+    title, body = edited_issue(answer)
+    if result.verdict != "DONE" or not title or body is None:
+        raise FactoryError(f"The issue-editor did not write the issue ({result.verdict}). See {result.report}")
+    number, url = github.create_issue(title, body)
+    # the dashboard shows it at once, without waiting for its next sync
+    board.record_issues(github.open_issues())
+    ok(f"Issue #{number} created: {title}\n{url}")
+    print(body, flush=True)
+
+
+def merged_requirements() -> list[tuple[str, str]]:
+    """The requirements merged on GitHub: origin/master, none if the repository is empty."""
+    git_ok("fetch", "--quiet", "origin")
+    listing = git_out("ls-tree", "--name-only", f"origin/{MAIN_BRANCH}", "requirements/")
+    paths = [path for path in listing.splitlines() if path.endswith(".md") and "/REQ-" in path]
+    return [(path, git_out("show", f"origin/{MAIN_BRANCH}:{path}")) for path in paths]
 
 
 def edited_issue(answer: str) -> tuple[str, str | None]:
@@ -533,6 +573,9 @@ def main(argv: list[str]) -> int:
                 result = start(app, saver, prepare_start(opts))
             elif opts["command"] == "edit":
                 edit_issue(opts)
+                result = DONE
+            elif opts["command"] == "new":
+                create_issue(opts)
                 result = DONE
             else:
                 result = start(app, saver, state)

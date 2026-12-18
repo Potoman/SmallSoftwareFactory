@@ -7,8 +7,11 @@ export type ColumnId = "todo" | "progress" | "review" | "approval" | "done";
 export type CardState = "running" | "waiting" | "stopped" | "idle";
 
 export interface Card {
-  /** REQ-012, or #12 for an issue of GitHub that no pipeline was started on */
+  /** REQ-012, or #12 for an issue of GitHub that no pipeline was started on, or new-1 for an issue being
+   * created from the board */
   id: string;
+  /** an issue being created from the board: it has no number yet */
+  draft?: boolean;
   /** why it is in its column, in a word or two: "new", "writing", "fix: failed test", "after merge"… */
   reason: string;
   title: string;
@@ -42,8 +45,9 @@ export interface Card {
   startIssue?: number;
 }
 
-/** approve, reject: a branch waiting for your approval. start, edit: a card of the Todo column. */
-export type DecisionKind = "approve" | "reject" | "start" | "edit";
+/** approve, reject: a branch waiting for your approval. start, edit: a card of the Todo column. new: an
+ * issue created from the board. */
+export type DecisionKind = "approve" | "reject" | "start" | "edit" | "new";
 
 export interface CardDecision {
   decision: DecisionKind;
@@ -60,6 +64,20 @@ export interface StartRequest {
 export interface CommentRequest {
   issue: number;
   comment: string;
+}
+
+/** What the page posts to /api/new: create an issue from a need, as "factory.sh new" would. */
+export interface NewRequest {
+  need: string;
+}
+
+/** The empty card on top of the Todo column. */
+export interface Create {
+  /** the product is on GitHub, where the issues are */
+  available: boolean;
+  /** why the factory refused the last need written there, and that need */
+  refused?: string;
+  text?: string;
 }
 
 /** What the page posts to /api/decision. */
@@ -103,4 +121,5 @@ export interface Board {
   columns: Column[];
   /** the factory applies the decisions taken on the board: its server does */
   decide: boolean;
+  create?: Create;
 }

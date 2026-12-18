@@ -153,7 +153,7 @@ until `/sf:dashboard stop`. Each requirement is a card in the column of its stag
 |---|---|
 | Todo | is an open issue labeled `factory`, and no pipeline was started on it |
 | In progress | is checked by the `req-checker`, or implemented or fixed by the `implementer` |
-| In review (by the agents) | is rewritten from your comment by the `issue-editor`, tested by the `branch-tester`, or by the `regression-tester` once merged |
+| In review (by the agents) | is written from your need, or rewritten from your comment, by the `issue-editor`, tested by the `branch-tester`, or by the `regression-tester` once merged |
 | Waiting for approval (by you) | passed its test and waits for your validation |
 | Done | is merged into `master` |
 
@@ -168,9 +168,15 @@ The first tag of a card, framed, says why it is in its column:
 |---|---|
 | Todo | `new`: an issue never implemented; `update`: a change of a merged requirement |
 | In progress | `check`: the `req-checker` checks the requirement; `implementation`; `fix: failed test`, `fix: merge conflict`, `fix: your remarks` or `fix: revised requirement`: what the `implementer` fixes |
-| In review | `writing`: the issue is rewritten from your comment; `implementation`: the candidate merge of the branch is tested; `merging`; `after merge`: the regression tests on `master` |
+| In review | `writing`: the issue is written from your need, or rewritten from your comment; `implementation`: the candidate merge of the branch is tested; `merging`; `after merge`: the regression tests on `master` |
 | Waiting for approval | `your approval` |
 | Done | `merged`; `after merge` when the regression tests failed |
+
+On GitHub, the Todo column starts with an empty card: write a need in it, then click **Create**. It goes
+to In review, tagged `writing`, while the `issue-editor` agent writes an issue from it (`factory.sh new
+"<need>"`), as `/sf:requirement new` does: unless it contradicts an open issue or a merged requirement, the
+issue is created on GitHub, labeled `factory`, and comes in Todo as `#N`. Nothing starts. A need the factory
+refused comes back in the empty card, with why.
 
 A card of the Todo column whose issue is open has a **Start** button: a click runs the chain on
 the issue, as with `/sf:requirement start 12` (`factory.sh start 12`). The `req-writer` agent writes its
@@ -243,6 +249,7 @@ repository (`--help` for the details):
 | `run <requirement>` | the whole pipeline above for a new requirement |
 | `update <requirement>` | the same for a merged requirement edited in place |
 | `start <issue>` | on GitHub: the `req-writer` writes the requirement of the issue, a new one or an update of the merged one, then `run` or `update`; or `test` to take up the unmerged branch of the issue |
+| `new "<need>"` | on GitHub: the `issue-editor` writes an issue from the need, unless it contradicts an open issue or a merged requirement, and the issue is created, labeled `factory`; nothing starts |
 | `edit <issue> "<comment>"` | on GitHub: the `issue-editor` rewrites an issue not started yet from the comment, and the issue is updated; nothing starts |
 | `check <requirement>` | consistency check and classification only |
 | `test <branch>` | test, validation, merge and regression of an existing branch |
@@ -276,7 +283,7 @@ validation), `3` waiting for your validation.
 |---|---|
 | `.claude-plugin/` | the plugin manifest (`sf`) and its marketplace (`softwarefactory`) |
 | `skills/` | `/sf:requirement`, `/sf:dashboard` |
-| `.claude/agents/` | the agents run by the orchestrator: `req-writer` (for a start from the dashboard or `factory.sh start`), `issue-editor` (for a comment from the dashboard or `factory.sh edit`), `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
+| `.claude/agents/` | the agents run by the orchestrator: `req-writer` (for a start from the dashboard or `factory.sh start`), `issue-editor` (for a need or a comment from the dashboard, or `factory.sh new` and `edit`), `req-checker`, `implementer`, `branch-tester`, `regression-tester` |
 | `rules.md` | the rules every agent follows |
 | `CLAUDE.md` | how to develop the factory itself |
 | `scripts/factory.sh`, `scripts/softwarefactory/` | the orchestrator (LangGraph graph, git helpers, the dashboard's server) |

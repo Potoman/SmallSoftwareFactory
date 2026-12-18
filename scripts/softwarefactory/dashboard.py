@@ -3,8 +3,8 @@ keeps running once started, until it is stopped. Its page (dashboard/dist/) is b
 and committed: nothing is built when it starts.
 
 A decision taken on the board is applied by the server, as "factory.sh approve|reject" would, one at a
-time, and an issue of the Todo column started or commented on the board as "factory.sh start|edit" would,
-at once: the pipelines of a product run side by side. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open
+time, and an issue of the Todo column created, started or commented on the board as "factory.sh
+new|start|edit" would, at once: the pipelines of a product run side by side. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open
 issues and the pull requests merged or closed there."""
 
 import json
@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import github
-from .board_view import BoardReader
+from .board_view import BoardReader, without_none
 from .console import FactoryError, info, ok
 from .settings import BRANCH_PATTERN, PRODUCT, REPORT_DIR, ROOT, STATE_DIR
 
@@ -164,22 +164,37 @@ def stop(port: int, quiet: bool = False) -> None:
 REVIEWS = ("approve", "reject")
 
 
+NEW_KEY = "new"
+
+
 class Decisions:
     """The decisions taken on the board until they are applied, and the last one the orchestrator refused, by
-    branch, or by issue ("#12") for a start or a comment of a card of the Todo column. The approvals and the
-    rejections are applied one at a time, in the order they were taken; the others at once."""
+    branch, by issue ("#12") for a start or a comment of a card of the Todo column, or "new-1", "new-2"… for an
+    issue created from the board (its refusal: "new", the last one). The approvals and the rejections are
+    applied one at a time, in the order they were taken; the others at once."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.taken: dict[str, dict] = {}
         self.refused: dict[str, dict] = {}
         self.running: dict[str, tuple[subprocess.Popen, Path]] = {}
+        self.created = 0
 
     def snapshot(self) -> dict:
         with self.lock:
-            return {"taken": {branch: {"decision": taken["decision"], "state": taken["state"]}
-                              for branch, taken in self.taken.items()},
+            return {"taken": {key: {"decision": taken["decision"], "state": taken["state"],
+                                    **({"text": taken["comment"]} if taken["decision"] == NEW_KEY else {})}
+                              for key, taken in self.taken.items()},
                     "refused": dict(self.refused)}
+
+    def create(self, need: str) -> str:
+        """Records the creation of an issue from a need: there may be several at once."""
+        with self.lock:
+            self.created += 1
+            key = f"{NEW_KEY}-{self.created}"
+            self.refused.pop(NEW_KEY, None)
+            self.taken[key] = {"decision": NEW_KEY, "comment": need, "state": "pending"}
+            return key
 
     def record(self, key: str, decision: str, comment: str) -> bool:
         """False if a decision is recorded for the branch, or the issue, already."""
@@ -207,7 +222,7 @@ class Decisions:
 
     def apply(self, key: str, taken: dict) -> tuple[subprocess.Popen, Path]:
         kind, issue = taken["decision"], key.removeprefix("#")
-        arguments = {"start": [issue], "edit": [issue, taken["comment"]],
+        arguments = {"start": [issue], "edit": [issue, taken["comment"]], NEW_KEY: [taken["comment"]],
                      "reject": [key, taken["comment"]]}.get(kind, [key])
         output = STATE_DIR / f".{key.replace('#', 'issue-')}.output"
         with output.open("w", encoding="utf-8") as stream:
@@ -229,7 +244,11 @@ class Decisions:
             lines = [line for line in text.splitlines() if line.strip()]
             errors = [line.removeprefix("ERROR: ") for line in lines if line.startswith("ERROR: ")]
             message = "\n".join(errors or lines[-15:]) or f"factory.sh {kind} stopped with exit code {code}."
-            self.refused[key] = {"at": now(), "message": message}
+            if kind == NEW_KEY:
+                # given back to the empty card of the Todo column, with the need, to fix it and create it again
+                self.refused[NEW_KEY] = {"at": now(), "message": message, "text": self.taken[key]["comment"]}
+            else:
+                self.refused[key] = {"at": now(), "message": message}
         output.unlink(missing_ok=True)
         del self.taken[key]
 
@@ -272,8 +291,28 @@ class Dashboard:
         self.reading = threading.Lock()  # the board reader caches what it parses
 
     def read(self) -> dict:
+        decisions = self.decisions.snapshot()
         with self.reading:
-            return self.board.read(self.decisions.snapshot())
+            board = self.board.read(decisions)
+        # the empty card on top of the Todo column: an issue is created from the board only on GitHub, where the
+        # issues are. The last need the factory refused comes back to it, with why.
+        refusal = decisions["refused"].get(NEW_KEY)
+        board["create"] = without_none({"available": github.repo() is not None,
+                                        "refused": refusal and refusal["message"],
+                                        "text": refusal and refusal["text"]})
+        return board
+
+    def create(self, need: str) -> str | None:
+        """Creates an issue from a need, as "factory.sh new" would. Returns why it is not done, if it is not."""
+        need = need.strip()
+        if not need:
+            return "Write the need first."
+        if len(need) > MAX_COMMENT_LENGTH:
+            return f"Your need is longer than {MAX_COMMENT_LENGTH} characters."
+        if not github.repo():
+            return "The origin of the product is not on GitHub, where its issues are."
+        self.decisions.create(need)
+        return None
 
     def diff(self, branch: str) -> list[dict] | None:
         with self.reading:
@@ -354,6 +393,9 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
             if method == "POST" and url.path == "/api/decision":
                 self.decide()
                 return
+            if method == "POST" and url.path == "/api/new":
+                self.create()
+                return
             if method == "POST" and url.path in ("/api/start", "/api/comment"):
                 self.todo("start" if url.path == "/api/start" else "edit")
                 return
@@ -424,6 +466,21 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
                 self.send(409, TEXT, refused)
             else:
                 self.send_json(202, {"branch": branch, "decision": decision, "comment": comment})
+
+        def create(self) -> None:
+            """/api/new: {"need": "..."}."""
+            request = self.posted()
+            if request is None:
+                return
+            need = request.get("need")
+            if not isinstance(need, str):
+                self.send(400, TEXT, "Not a need.")
+                return
+            refused = dashboard.create(need)
+            if refused:
+                self.send(409, TEXT, refused)
+            else:
+                self.send_json(202, {"decision": NEW_KEY})
 
         def todo(self, decision: str) -> None:
             """/api/start: {"issue": 12}. /api/comment: {"issue": 12, "comment": "..."}."""
