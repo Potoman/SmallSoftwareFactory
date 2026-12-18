@@ -180,6 +180,14 @@ h1 {
   font-size: 11px;
 }
 
+/* why the card is in its column: the first tag, set apart from the others */
+.tag.reason {
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .card h3 {
   margin: 4px 0 8px;
   font-size: 14px;

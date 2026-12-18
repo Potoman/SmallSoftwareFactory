@@ -1,10 +1,20 @@
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import type { CardDecision, DecisionKind, DecisionRequest, StartRequest } from "../shared/board.ts";
+import type {
+  CardDecision,
+  CommentRequest,
+  DecisionKind,
+  DecisionRequest,
+  StartRequest,
+} from "../shared/board.ts";
 
 const SENT: Record<DecisionKind, Record<CardDecision["state"], string>> = {
   start: {
     pending: "Started. The factory takes it in a moment…",
     applying: "The factory writes the requirement from the issue, then runs the chain on it.",
+  },
+  edit: {
+    pending: "Comment sent. The factory takes it in a moment…",
+    applying: "The issue is rewritten from your comment. The card comes back to Todo once it is done.",
   },
   approve: {
     pending: "Approved. The factory takes your decision in a moment…",
@@ -20,7 +30,7 @@ const NO_RUNNER =
   "The factory does not take decisions from the board right now: start the dashboard again with /sf:dashboard.";
 
 /** Posts a decision; the error the server answered with, if it refused it. */
-async function post(path: string, request: DecisionRequest | StartRequest): Promise<void> {
+async function post(path: string, request: DecisionRequest | StartRequest | CommentRequest): Promise<void> {
   const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -33,9 +43,12 @@ function failureText(failure: unknown): string {
   return failure instanceof Error && failure.message ? failure.message : "The dashboard server does not answer.";
 }
 
-/** Starts the chain on the issue of a card of the Todo column, as "factory.sh start" would: the factory
- * writes its requirement, then checks, implements and tests it, up to your approval. */
-export function StartForm({
+type TodoKind = "start" | "edit";
+
+/** A card of the Todo column: start the chain on its issue, as "factory.sh start" would (the factory writes
+ * its requirement, then checks, implements and tests it, up to your approval), or comment it, as "factory.sh
+ * edit" would: the issue is rewritten from your comment, then comes back to Todo. */
+export function TodoForm({
   issue,
   decide,
   decision,
@@ -49,31 +62,37 @@ export function StartForm({
   refused?: string;
   onSent: () => void;
 }) {
+  const field = useId();
+  const [commenting, setCommenting] = useState(false);
+  const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
-  // shown until the board has the start
-  const [sent, setSent] = useState(false);
+  // shown until the board has the request
+  const [sent, setSent] = useState<TodoKind>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    if (decision || refused) setSent(false);
+    if (decision || refused) setSent(undefined);
   }, [decision, refused]);
 
-  const shown = decision ?? (sent ? { decision: "start" as const, state: "pending" as const } : undefined);
+  const shown = decision ?? (sent && { decision: sent, state: "pending" as const });
   if (shown) {
     return (
-      <div className="decision sent start" role="status">
-        <p>{SENT.start[shown.state]}</p>
+      <div className={`decision sent ${shown.decision}`} role="status">
+        <p>{SENT[shown.decision][shown.state]}</p>
         {!decide && shown.state === "pending" && <p className="decision-hint">{NO_RUNNER}</p>}
       </div>
     );
   }
 
-  const start = async () => {
+  const send = async (kind: TodoKind) => {
     setSending(true);
     setError(undefined);
     try {
-      await post("/api/start", { issue });
-      setSent(true);
+      if (kind === "start") await post("/api/start", { issue });
+      else await post("/api/comment", { issue, comment });
+      setSent(kind);
+      setComment("");
+      setCommenting(false);
       onSent();
     } catch (failure) {
       setError(failureText(failure));
@@ -82,18 +101,60 @@ export function StartForm({
     }
   };
 
+  const hasComment = comment.trim() !== "";
+  const sendComment = () => hasComment && !sending && decide && void send("edit");
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      sendComment();
+    }
+  };
+
   return (
     <div className="decision">
       {refused && (
         <p className="decision-error" role="alert">
-          The factory could not start it: {refused}
+          The factory refused your last request: {refused}
         </p>
       )}
-      <div className="decision-buttons">
-        <button type="button" className="primary" disabled={!decide || sending} onClick={() => void start()}>
-          Start
-        </button>
-      </div>
+      {commenting ? (
+        <>
+          <label htmlFor={field}>What to change in the issue</label>
+          <textarea
+            id={field}
+            rows={3}
+            autoFocus
+            value={comment}
+            disabled={!decide || sending}
+            placeholder="The issue is rewritten from your comment, then comes back here"
+            onChange={(event) => setComment(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <div className="decision-buttons">
+            <button
+              type="button"
+              className="primary"
+              disabled={!decide || sending || !hasComment}
+              title={hasComment ? "Ctrl+Enter" : "Write your comment first"}
+              onClick={sendComment}
+            >
+              Send comment
+            </button>
+            <button type="button" disabled={sending} onClick={() => setCommenting(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="decision-buttons">
+          <button type="button" className="primary" disabled={!decide || sending} onClick={() => void send("start")}>
+            Start
+          </button>
+          <button type="button" disabled={!decide || sending} onClick={() => setCommenting(true)}>
+            Comment
+          </button>
+        </div>
+      )}
       {error && (
         <p className="decision-error" role="alert">
           {error}

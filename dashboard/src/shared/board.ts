@@ -9,6 +9,8 @@ export type CardState = "running" | "waiting" | "stopped" | "idle";
 export interface Card {
   /** REQ-012, or #12 for an issue of GitHub that no pipeline was started on */
   id: string;
+  /** why it is in its column, in a word or two: "new", "writing", "fix: failed test", "after merge"… */
+  reason: string;
   title: string;
   description: string;
   kind?: string;
@@ -35,11 +37,13 @@ export interface Card {
   /** why the factory refused the last decision you took on it: while it still waits for your approval, or
    * for a start, while it is still in the Todo column */
   refused?: string;
-  /** in the Todo column, the number of its open issue: the board can start the chain on it */
+  /** in the Todo column, the number of its open issue: the board can start the chain on it, or rewrite it
+   * from a comment */
   startIssue?: number;
 }
 
-export type DecisionKind = "approve" | "reject" | "start";
+/** approve, reject: a branch waiting for your approval. start, edit: a card of the Todo column. */
+export type DecisionKind = "approve" | "reject" | "start" | "edit";
 
 export interface CardDecision {
   decision: DecisionKind;
@@ -52,10 +56,16 @@ export interface StartRequest {
   issue: number;
 }
 
+/** What the page posts to /api/comment: rewrite an issue from a comment, as "factory.sh edit" would. */
+export interface CommentRequest {
+  issue: number;
+  comment: string;
+}
+
 /** What the page posts to /api/decision. */
 export interface DecisionRequest {
   branch: string;
-  decision: Exclude<DecisionKind, "start">;
+  decision: "approve" | "reject";
   /** what the implementer has to change: required to reject */
   comment: string;
 }

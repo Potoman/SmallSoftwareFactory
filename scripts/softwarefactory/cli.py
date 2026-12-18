@@ -34,6 +34,8 @@ Commands:
   start   <issue>                         on GitHub: the req-writer writes the requirement of the issue
                                           (a new one, or an update of the merged one), then "run" or
                                           "update"; or "test" to take up the unmerged branch of the issue
+  edit    <issue> "<comment>"             on GitHub: the issue-editor rewrites an issue not started yet
+                                          from the comment, and the issue is updated; nothing starts
   test    <REQ-xxx-kebab-title>           test -> human validation -> merge -> regression
                                           for an existing branch
   approve <branch | issue>                a human approves the tested branch: merge -> regression
@@ -153,7 +155,7 @@ def check_environment() -> None:
 def initial_state(opts: dict) -> dict:
     """Validates the command and its target, and returns the state the graph starts from."""
     command, target = opts["command"], opts["target"]
-    if opts["comment"] and command != "reject":
+    if opts["comment"] and command not in ("reject", "edit"):
         raise UsageError
     state = {"command": command, "target": target, "max_attempts": opts["max_attempts"],
              "permission_mode": opts["permission_mode"]}
@@ -198,6 +200,9 @@ def initial_state(opts: dict) -> dict:
     elif command == "start":
         # the state of its pipeline is known once the requirement is written: see prepare_start
         if not issue_number(target):
+            raise UsageError
+    elif command == "edit":
+        if not issue_number(target) or not opts["comment"].strip():
             raise UsageError
     elif command not in ("regress", "watch", "sync") or (command == "sync" and target):
         raise UsageError
@@ -253,6 +258,46 @@ def prepare_start(opts: dict) -> dict:
         state.update(command=command, target=file)
     check_issue(state, number)
     return state
+
+
+def edit_issue(opts: dict) -> None:
+    """factory.sh edit <issue> "<comment>": the issue-editor rewrites an issue no pipeline was started on from
+    the comment, and the issue is updated on GitHub. Nothing starts: "start" takes the new text."""
+    number, comment = issue_number(opts["target"]), opts["comment"].strip()
+    if not github.repo():
+        raise FactoryError("The origin of the product is not on GitHub, where its issues are.")
+    view = github.issue(number)
+    github.check_issue(number, view)
+    rid = github.issue_requirement(number)
+    branch = next((name for name in unmerged_branches()
+                   if BRANCH_PATTERN.match(name) and name.startswith(f"{rid}-")), None)
+    if branch:
+        raise FactoryError(f"Issue #{number} is started already, on {branch}: send your remarks on its pull "
+                           f"request, or change its requirement with /sf:requirement edit {number}.")
+    with requirement_lock(rid, wait=False) as locked:
+        if not locked:
+            raise FactoryError(f"A pipeline runs on {rid}: change the issue once it is over.")
+        prompt = (f"Issue #{number}\nTitle: {view['title']}\n\nBody:\n{view['body']}\n\n"
+                  f"Comment of the user, the change to apply:\n{comment}")
+        result = run_agent("issue-editor", prompt, PRODUCT, f"edit-{rid}", opts["permission_mode"])
+        if result.verdict == "NOCHANGE":
+            raise FactoryError(f"Your comment changes nothing that issue #{number} does not say already.")
+        title, body = edited_issue(Path(result.report).read_text(encoding="utf-8"))
+        if result.verdict != "DONE" or not title or body is None:
+            raise FactoryError(f"The issue-editor did not rewrite issue #{number} ({result.verdict}). "
+                               f"See {result.report}")
+        github.edit_issue(number, title, body)
+        # the dashboard shows the new text at once, without waiting for its next sync
+        board.record_issues(github.open_issues())
+    ok(f"Issue #{number} rewritten: {title}")
+    print(body, flush=True)
+
+
+def edited_issue(answer: str) -> tuple[str, str | None]:
+    """The title and the body the issue-editor answered with."""
+    titles = re.findall(r"^TITLE:[ \t]*(.+?)[ \t]*$", answer, re.MULTILINE)
+    bodies = re.findall(r"^BODY:[ \t]*\n(.*?)\n?^END-BODY[ \t]*$", answer, re.MULTILINE | re.DOTALL)
+    return (titles[-1] if titles else ""), (bodies[-1].strip() if bodies else None)
 
 
 def changed_files() -> set[str]:
@@ -486,6 +531,9 @@ def main(argv: list[str]) -> int:
                     return 0
             elif opts["command"] == "start":
                 result = start(app, saver, prepare_start(opts))
+            elif opts["command"] == "edit":
+                edit_issue(opts)
+                result = DONE
             else:
                 result = start(app, saver, state)
     except UsageError:

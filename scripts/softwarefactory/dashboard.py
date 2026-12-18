@@ -3,8 +3,8 @@ keeps running once started, until it is stopped. Its page (dashboard/dist/) is b
 and committed: nothing is built when it starts.
 
 A decision taken on the board is applied by the server, as "factory.sh approve|reject" would, one at a
-time, and an issue started on the board as "factory.sh start" would, at once: the pipelines of a product run
-side by side. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open
+time, and an issue of the Todo column started or commented on the board as "factory.sh start|edit" would,
+at once: the pipelines of a product run side by side. When the product is on GitHub, it also runs "factory.sh sync" again and again, for the open
 issues and the pull requests merged or closed there."""
 
 import json
@@ -161,10 +161,13 @@ def stop(port: int, quiet: bool = False) -> None:
 
 # ---------------------------------------------------------------- decisions
 
+REVIEWS = ("approve", "reject")
+
+
 class Decisions:
     """The decisions taken on the board until they are applied, and the last one the orchestrator refused, by
-    branch, or by issue ("#12") for a start. The approvals and the rejections are applied one at a time, in
-    the order they were taken; a start at once."""
+    branch, or by issue ("#12") for a start or a comment of a card of the Todo column. The approvals and the
+    rejections are applied one at a time, in the order they were taken; the others at once."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -188,23 +191,24 @@ class Decisions:
             return True
 
     def step(self) -> None:
-        """Ends the decisions applied whose process is over, then starts the pending starts, and the next
-        approval or rejection if none is applied."""
+        """Ends the decisions applied whose process is over, then starts the pending starts and comments, and
+        the next approval or rejection if none is applied."""
         with self.lock:
             for key, (process, output) in list(self.running.items()):
                 if process.poll() is not None:
                     del self.running[key]
                     self.finish(key, process, output)
-            reviewing = any(self.taken[key]["decision"] != "start" for key in self.running)
+            reviewing = any(self.taken[key]["decision"] in REVIEWS for key in self.running)
             for key, taken in self.taken.items():
-                if taken["state"] != "pending" or (reviewing and taken["decision"] != "start"):
+                if taken["state"] != "pending" or (reviewing and taken["decision"] in REVIEWS):
                     continue
                 self.running[key] = self.apply(key, taken)
-                reviewing = reviewing or taken["decision"] != "start"
+                reviewing = reviewing or taken["decision"] in REVIEWS
 
     def apply(self, key: str, taken: dict) -> tuple[subprocess.Popen, Path]:
-        kind = taken["decision"]
-        arguments = {"start": [key.removeprefix("#")], "reject": [key, taken["comment"]]}.get(kind, [key])
+        kind, issue = taken["decision"], key.removeprefix("#")
+        arguments = {"start": [issue], "edit": [issue, taken["comment"]],
+                     "reject": [key, taken["comment"]]}.get(kind, [key])
         output = STATE_DIR / f".{key.replace('#', 'issue-')}.output"
         with output.open("w", encoding="utf-8") as stream:
             process = subprocess.Popen(
@@ -290,14 +294,20 @@ class Dashboard:
             return f"Your decision on {branch} is being applied already."
         return None
 
-    def start(self, issue: int) -> str | None:
-        """Starts the chain on an issue of the Todo column. Returns why it is not started, if it is not."""
+    def todo(self, issue: int, decision: str, comment: str = "") -> str | None:
+        """Starts the chain on an issue of the Todo column, or rewrites it from a comment. Returns why it is not
+        done, if it is not."""
+        comment = comment.strip()
+        if decision == "edit" and not comment:
+            return "Write what to change in the issue."
+        if len(comment) > MAX_COMMENT_LENGTH:
+            return f"Your comment is longer than {MAX_COMMENT_LENGTH} characters."
         todo = next(column for column in self.read()["columns"] if column["id"] == "todo")
         card = next((card for card in todo["cards"] if card.get("startIssue") == issue), None)
         if not card:
-            return f"Issue #{issue} is not waiting to be started."
-        if card.get("decision") or not self.decisions.record(f"#{issue}", "start", ""):
-            return f"Issue #{issue} is being started already."
+            return f"Issue #{issue} is not in the Todo column."
+        if card.get("decision") or not self.decisions.record(f"#{issue}", decision, comment):
+            return f"Your last request on issue #{issue} is being applied already."
         return None
 
 
@@ -344,8 +354,8 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
             if method == "POST" and url.path == "/api/decision":
                 self.decide()
                 return
-            if method == "POST" and url.path == "/api/start":
-                self.start()
+            if method == "POST" and url.path in ("/api/start", "/api/comment"):
+                self.todo("start" if url.path == "/api/start" else "edit")
                 return
             if method == "POST" and url.path == "/api/stop":
                 if not secrets.compare_digest(self.headers.get("X-SF-Token", ""), token):
@@ -415,20 +425,21 @@ def handler(dashboard: Dashboard, token: str, server_holder: list):
             else:
                 self.send_json(202, {"branch": branch, "decision": decision, "comment": comment})
 
-        def start(self) -> None:
+        def todo(self, decision: str) -> None:
+            """/api/start: {"issue": 12}. /api/comment: {"issue": 12, "comment": "..."}."""
             request = self.posted()
             if request is None:
                 return
-            issue = request.get("issue")
+            issue, comment = request.get("issue"), request.get("comment", "")
             # bool is an int in Python
-            if not (isinstance(issue, int) and not isinstance(issue, bool) and issue > 0):
+            if not (isinstance(issue, int) and not isinstance(issue, bool) and issue > 0 and isinstance(comment, str)):
                 self.send(400, TEXT, "Not an issue.")
                 return
-            refused = dashboard.start(issue)
+            refused = dashboard.todo(issue, decision, comment if decision == "edit" else "")
             if refused:
                 self.send(409, TEXT, refused)
             else:
-                self.send_json(202, {"issue": issue})
+                self.send_json(202, {"issue": issue, "decision": decision})
 
         def run(self, method: str) -> None:
             try:

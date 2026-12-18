@@ -6,7 +6,7 @@ This repository is the SoftwareFactory, a Claude Code plugin named `sf`. Install
 
 - `.claude-plugin/`: the plugin manifest (`plugin.json`) and the marketplace that lists it (`marketplace.json`).
 - `skills/`: the user's entry points, `requirement` and `dashboard`.
-- `.claude/agents/`: the agents the orchestrator runs headless with `claude -p` (`req-writer`, `req-checker`, `implementer`, `branch-tester`, `regression-tester`). They are not plugin components: the orchestrator passes them on the command line, with `.claude/settings.json`.
+- `.claude/agents/`: the agents the orchestrator runs headless with `claude -p` (`req-writer`, `issue-editor`, `req-checker`, `implementer`, `branch-tester`, `regression-tester`). They are not plugin components: the orchestrator passes them on the command line, with `.claude/settings.json`.
 - `rules.md`: the rules every agent follows, given with its instructions together with `requirements/_TEMPLATE.md`.
 - `scripts/`: the orchestrator, a LangGraph graph in Python (`scripts/softwarefactory/`) started by `scripts/factory.sh` and run by uv. It works on the git repository it is started from.
 - `dashboard/`: the dashboard's page, in TypeScript and React, built by Vite into `dashboard/dist/`, which is committed: rebuild it after a change to `dashboard/src/` (`README.md` says how). Its server is part of the orchestrator (`scripts/softwarefactory/dashboard.py`, `board_view.py`): it reads the product and the stage of each requirement that the orchestrator records (`scripts/softwarefactory/board.py`).

@@ -101,6 +101,11 @@ def check_issue(number: int, issue_view: dict | None = None) -> None:
         raise FactoryError(f"Issue #{number} does not have the label '{LABEL}'.")
 
 
+def edit_issue(number: int, title: str, body: str) -> None:
+    gh(f"Cannot update issue #{number}", "issue", "edit", str(number), "--repo", repo(), "--title", title,
+       "--body-file", "-", text=body[:MAX_BODY_LENGTH])
+
+
 def open_issues() -> list[dict]:
     return json.loads(gh("Cannot list the issues", "issue", "list", "--repo", repo(), "--label", LABEL,
                          "--state", "open", "--limit", "500", "--json", "number,title,body,url,updatedAt"))

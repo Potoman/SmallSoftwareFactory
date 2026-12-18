@@ -143,6 +143,35 @@ def place(status: dict | None, pending: bool, merged: bool, now: float) -> dict 
     return {"column": "done", "state": "idle", "activity": "Merged"}
 
 
+# a card of the Todo column whose issue the issue-editor rewrites from your comment, before it comes back to Todo
+WRITING = {"column": "review", "state": "running", "activity": "Rewriting the issue from your comment"}
+
+FIX_REASON = {"CONFLICT": "fix: merge conflict", "REJECTED": "fix: your remarks",
+              "REVISED": "fix: revised requirement"}
+STAGE_REASON = {"check": "check", "implement": "implementation", "test": "implementation", "merge": "merging",
+                "regression": "after merge"}
+
+
+def is_writing(decisions: dict, issue: int) -> bool:
+    return (decisions["taken"].get(f"#{issue}") or {}).get("decision") == "edit"
+
+
+def reason(placement: dict, status: dict | None, update: bool) -> str:
+    """Why a card is in its column, in a word or two, whatever its state: its first tag."""
+    column, stage = placement["column"], (status or {}).get("stage")
+    if placement is WRITING:
+        return "writing"
+    if column == "todo":
+        return "update" if update else "new"
+    if column == "approval":
+        return "your approval"
+    if column == "done":
+        return "after merge" if placement["state"] == "stopped" else "merged"
+    if stage == "fix":
+        return FIX_REASON.get((status or {}).get("test_verdict"), "fix: failed test")
+    return STAGE_REASON.get(stage, stage or "")
+
+
 def changes(repo: Path, base: str, branch: str) -> dict:
     """What a branch changes since it left master: `git diff master...<branch>`, the diff shown before a
     merge is approved."""
@@ -194,7 +223,8 @@ class BoardReader:
         issues = self.issues()
         cards = {column["id"]: [] for column in COLUMNS}
         ids = list(dict.fromkeys([*merged, *changed, *branches]))
-        # a card of the Todo column can be started on the board, as "factory.sh start <issue>", while its issue is open
+        # a card of the Todo column can be started or commented on the board, as "factory.sh start|edit <issue>",
+        # while its issue is open
         open_issues = {issue["number"] for issue in issues}
         # the issues a pipeline was started on: issue 12 is REQ-012. Reopened once its requirement is merged, it
         # asks for an update, not started until a change of REQ-012 is pending again.
@@ -231,12 +261,16 @@ class BoardReader:
             start_issue = number if placement["column"] == "todo" and number in open_issues else None
             if start_issue and f"#{number}" in decisions["refused"]:
                 refused = decisions["refused"][f"#{number}"]["message"]
+            update = rid in merged and (pending or (running and (status or {}).get("command") == "update"))
+            if start_issue and is_writing(decisions, start_issue):
+                placement = WRITING
             cards[placement["column"]].append(without_none({
                 "id": rid,
+                "reason": reason(placement, status, update),
                 "title": (requirement or {}).get("title") or branch or rid,
                 "description": (requirement or {}).get("description", ""),
                 "kind": (status or {}).get("kind") or (requirement or {}).get("kind"),
-                "update": rid in merged and (pending or (running and (status or {}).get("command") == "update")),
+                "update": update,
                 "branch": branch or ((status or {}).get("branch") if running else None),
                 "activity": placement["activity"],
                 "state": placement["state"],
@@ -256,15 +290,20 @@ class BoardReader:
             if number in started or epoch_ms(issue.get("updatedAt")) <= ended.get(number, float("nan")):
                 continue
             refusal = decisions["refused"].get(f"#{number}")
-            cards["todo"].append(without_none({
+            update = f"REQ-{number:03d}" in merged
+            placement = WRITING if is_writing(decisions, number) else {"column": "todo", "state": "idle",
+                                                                        "activity": "Not started"}
+            cards[placement["column"]].append(without_none({
                 "id": f"#{number}",
+                "reason": reason(placement, None, update),
                 "title": issue["title"],
                 "description": issue["body"].strip(),
-                "update": f"REQ-{number:03d}" in merged,
-                "activity": "Not started",
-                "state": "idle",
+                "update": update,
+                "activity": placement["activity"],
+                "state": placement["state"],
                 "issue": issue["url"],
-                # a start taken on the board, until it is applied, and why the factory refused the last one
+                # a start or a comment taken on the board, until it is applied, and why the factory refused the
+                # last one
                 "decision": decisions["taken"].get(f"#{number}"),
                 "refused": refusal["message"] if refusal else None,
                 "startIssue": number,
