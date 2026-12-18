@@ -334,17 +334,18 @@ class Dashboard:
         return None
 
     def todo(self, issue: int, decision: str, comment: str = "") -> str | None:
-        """Starts the chain on an issue of the Todo column, or rewrites it from a comment. Returns why it is not
-        done, if it is not."""
+        """Starts the chain on an issue of the Todo column, or rewrites it from a comment, as the issue of a
+        requirement of the Done column, then reopened. Returns why it is not done, if it is not."""
         comment = comment.strip()
         if decision == "edit" and not comment:
             return "Write what to change in the issue."
         if len(comment) > MAX_COMMENT_LENGTH:
             return f"Your comment is longer than {MAX_COMMENT_LENGTH} characters."
-        todo = next(column for column in self.read()["columns"] if column["id"] == "todo")
-        card = next((card for card in todo["cards"] if card.get("startIssue") == issue), None)
+        cards = [card for column in self.read()["columns"] for card in column["cards"]]
+        card = next((card for card in cards if card.get("startIssue") == issue
+                     or (decision == "edit" and card.get("editIssue") == issue)), None)
         if not card:
-            return f"Issue #{issue} is not in the Todo column."
+            return f"Issue #{issue} is neither in the Todo column, nor a merged requirement to edit."
         if card.get("decision") or not self.decisions.record(f"#{issue}", decision, comment):
             return f"Your last request on issue #{issue} is being applied already."
         return None

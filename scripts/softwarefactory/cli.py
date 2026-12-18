@@ -37,8 +37,9 @@ Commands:
   new     "<need>"                        on GitHub: the issue-editor writes an issue from the need, unless
                                           it contradicts an open issue or a merged requirement, and the
                                           issue is created, labeled factory; nothing starts
-  edit    <issue> "<comment>"             on GitHub: the issue-editor rewrites an issue not started yet
-                                          from the comment, and the issue is updated; nothing starts
+  edit    <issue> "<comment>"             on GitHub: the issue-editor rewrites from the comment an issue
+                                          not started yet, or a closed one whose requirement is merged,
+                                          reopened then to update it; nothing starts
   test    <REQ-xxx-kebab-title>           test -> human validation -> merge -> regression
                                           for an existing branch
   approve <branch | issue>                a human approves the tested branch: merge -> regression
@@ -268,13 +269,19 @@ def prepare_start(opts: dict) -> dict:
 
 def edit_issue(opts: dict) -> None:
     """factory.sh edit <issue> "<comment>": the issue-editor rewrites an issue no pipeline was started on from
-    the comment, and the issue is updated on GitHub. Nothing starts: "start" takes the new text."""
+    the comment, and the issue is updated on GitHub. A closed issue whose requirement is merged is reopened: it
+    asks for an update of it. Nothing starts: "start" takes the new text."""
     number, comment = issue_number(opts["target"]), opts["comment"].strip()
     if not github.repo():
         raise FactoryError("The origin of the product is not on GitHub, where its issues are.")
     view = github.issue(number)
-    github.check_issue(number, view)
     rid = github.issue_requirement(number)
+    closed = view["state"] != "OPEN"
+    # check_issue refuses a closed issue: it is checked as open, then whether its requirement is merged
+    github.check_issue(number, {**view, "state": "OPEN"})
+    if closed and not any(Path(path).name.startswith(f"{rid}-") for path, _ in merged_requirements()):
+        raise FactoryError(f"Issue #{number} is closed and its requirement is not merged: it was dropped. "
+                           f"Write the need again in a new issue.")
     branch = next((name for name in unmerged_branches()
                    if BRANCH_PATTERN.match(name) and name.startswith(f"{rid}-")), None)
     if branch:
@@ -293,9 +300,11 @@ def edit_issue(opts: dict) -> None:
             raise FactoryError(f"The issue-editor did not rewrite issue #{number} ({result.verdict}). "
                                f"See {result.report}")
         github.edit_issue(number, title, body)
+        if closed:
+            github.reopen_issue(number)
         # the dashboard shows the new text at once, without waiting for its next sync
         board.record_issues(github.open_issues())
-    ok(f"Issue #{number} rewritten: {title}")
+    ok(f"Issue #{number} rewritten{' and reopened: start it to update ' + rid if closed else ''}: {title}")
     print(body, flush=True)
 
 

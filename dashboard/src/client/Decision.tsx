@@ -141,17 +141,26 @@ export function NewCard({ create, decide, onSent }: { create: Create; decide: bo
 
 type TodoKind = "start" | "edit";
 
+const REOPENED: Record<CardDecision["state"], string> = {
+  pending: "Sent. The factory takes your change in a moment…",
+  applying: "The issue is rewritten from your change and reopened: it then waits in Todo for a start.",
+};
+
 /** A card of the Todo column: start the chain on its issue, as "factory.sh start" would (the factory writes
  * its requirement, then checks, implements and tests it, up to your approval), or comment it, as "factory.sh
- * edit" would: the issue is rewritten from your comment, then comes back to Todo. */
+ * edit" would: the issue is rewritten from your comment, then comes back to Todo. On a card of the Done column
+ * (merged), only Edit: the issue is rewritten from your change, then reopened in Todo, to update its
+ * requirement once started. */
 export function TodoForm({
   issue,
+  merged = false,
   decide,
   decision,
   refused,
   onSent,
 }: {
   issue: number;
+  merged?: boolean;
   /** the factory applies the decisions taken on the board */
   decide: boolean;
   decision?: CardDecision;
@@ -174,7 +183,7 @@ export function TodoForm({
   if (shown) {
     return (
       <div className={`decision sent ${shown.decision}`} role="status">
-        <p>{SENT[shown.decision][shown.state]}</p>
+        <p>{merged && shown.decision === "edit" ? REOPENED[shown.state] : SENT[shown.decision][shown.state]}</p>
         {!decide && shown.state === "pending" && <p className="decision-hint">{NO_RUNNER}</p>}
       </div>
     );
@@ -215,14 +224,18 @@ export function TodoForm({
       )}
       {commenting ? (
         <>
-          <label htmlFor={field}>What to change in the issue</label>
+          <label htmlFor={field}>{merged ? "What to change in the requirement" : "What to change in the issue"}</label>
           <textarea
             id={field}
             rows={3}
             autoFocus
             value={comment}
             disabled={!decide || sending}
-            placeholder="The issue is rewritten from your comment, then comes back here"
+            placeholder={
+              merged
+                ? "Its issue is rewritten from your change and reopened, then waits in Todo for a start"
+                : "The issue is rewritten from your comment, then comes back here"
+            }
             onChange={(event) => setComment(event.target.value)}
             onKeyDown={onKeyDown}
           />
@@ -233,7 +246,7 @@ export function TodoForm({
               disabled={!decide || sending || !hasComment}
               onClick={sendComment}
             >
-              Send comment
+              {merged ? "Send change" : "Send comment"}
             </button>
             <button type="button" disabled={sending} onClick={() => setCommenting(false)}>
               Cancel
@@ -242,11 +255,13 @@ export function TodoForm({
         </>
       ) : (
         <div className="decision-buttons">
-          <button type="button" className="primary" disabled={!decide || sending} onClick={() => void send("start")}>
-            Start
-          </button>
+          {!merged && (
+            <button type="button" className="primary" disabled={!decide || sending} onClick={() => void send("start")}>
+              Start
+            </button>
+          )}
           <button type="button" disabled={!decide || sending} onClick={() => setCommenting(true)}>
-            Comment
+            {merged ? "Edit" : "Comment"}
           </button>
         </div>
       )}

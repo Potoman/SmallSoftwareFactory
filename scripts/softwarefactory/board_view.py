@@ -259,10 +259,14 @@ class BoardReader:
                 refused = refusal["message"]
             number = int(rid.removeprefix("REQ-"))
             start_issue = number if placement["column"] == "todo" and number in open_issues else None
-            if start_issue and f"#{number}" in decisions["refused"]:
-                refused = decisions["refused"][f"#{number}"]["message"]
+            # a merged requirement whose issue is closed: the board can rewrite the issue from a comment and
+            # reopen it, to update the requirement
+            edit_issue = number if placement["column"] == "done" and number not in open_issues else None
+            issue_key = f"#{number}" if start_issue or edit_issue else None
+            if issue_key in decisions["refused"]:
+                refused = decisions["refused"][issue_key]["message"]
             update = rid in merged and (pending or (running and (status or {}).get("command") == "update"))
-            if start_issue and is_writing(decisions, start_issue):
+            if issue_key and is_writing(decisions, number):
                 placement = WRITING
             cards[placement["column"]].append(without_none({
                 "id": rid,
@@ -279,11 +283,11 @@ class BoardReader:
                 "report": (status or {}).get("report"),
                 "pullRequest": (status or {}).get("pr_url"),
                 "changes": changes(self.product, MAIN_BRANCH, branch) if waiting else None,
-                "decision": decisions["taken"].get(f"#{start_issue}" if start_issue else branch)
-                if start_issue or branch else None,
+                "decision": decisions["taken"].get(issue_key or branch) if issue_key or branch else None,
                 # a refusal older than the wait is about a former wait of the branch
                 "refused": refused,
                 "startIssue": start_issue,
+                "editIssue": edit_issue,
             }))
         for issue in issues:
             number = issue["number"]

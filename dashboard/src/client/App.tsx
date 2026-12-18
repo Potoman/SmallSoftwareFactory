@@ -15,6 +15,8 @@ interface CardContext {
   decide: boolean;
   /** reads the board again, now */
   refresh: () => void;
+  /** the product is on GitHub, where the issues are */
+  github: boolean;
 }
 
 export function App() {
@@ -74,6 +76,7 @@ export function App() {
     openDiff,
     decide: board?.decide ?? false,
     refresh: () => refreshNow.current(),
+    github: board?.create?.available ?? false,
   };
   return (
     <div className="app">
@@ -191,6 +194,17 @@ function CardView({ card, column, context }: { card: Card; column: Column["id"];
         <TodoForm
           key={card.startIssue}
           issue={card.startIssue}
+          decide={context.decide}
+          decision={card.decision}
+          refused={card.refused}
+          onSent={context.refresh}
+        />
+      )}
+      {card.editIssue !== undefined && context.github && (column === "done" || card.decision?.decision === "edit") && (
+        <TodoForm
+          key={card.editIssue}
+          issue={card.editIssue}
+          merged
           decide={context.decide}
           decision={card.decision}
           refused={card.refused}

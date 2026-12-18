@@ -2,7 +2,7 @@
 flowchart TD
     subgraph REQ["Requirement pipelines, side by side · the product: the git repository Claude Code runs in"]
         direction TB
-        NEW(["/sf:requirement new + need<br/>/sf:requirement edit N + change<br/>Create or Comment on the dashboard: issue-editor"]):::github -->|"creates the issue,<br/>or rewrites it, reopened if merged"| ISSUE(["/sf:requirement start N, or Start on the dashboard:<br/>its requirement written from the issue → run or update<br/>GitHub: issue labeled factory"]):::github
+        NEW(["/sf:requirement new + need<br/>/sf:requirement edit N + change<br/>Create, Comment or Edit on the dashboard: issue-editor"]):::github -->|"creates the issue,<br/>or rewrites it, reopened if merged"| ISSUE(["/sf:requirement start N, or Start on the dashboard:<br/>its requirement written from the issue → run or update<br/>GitHub: issue labeled factory"]):::github
         ISSUE --> CHECK["1 · req-checker<br/>one at a time"]
         CHKONLY(["check"]):::entry --> CHECK
         CHECK -->|"check only: OK + KIND"| DC(["Done"]):::main

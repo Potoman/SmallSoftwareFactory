@@ -43,6 +43,9 @@ export interface Card {
   /** in the Todo column, the number of its open issue: the board can start the chain on it, or rewrite it
    * from a comment */
   startIssue?: number;
+  /** in the Done column, the number of its closed issue: the board can rewrite it from a comment, then
+   * reopen it to update the requirement */
+  editIssue?: number;
 }
 
 /** approve, reject: a branch waiting for your approval. start, edit: a card of the Todo column. new: an

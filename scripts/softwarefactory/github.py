@@ -106,6 +106,10 @@ def edit_issue(number: int, title: str, body: str) -> None:
        "--body-file", "-", text=body[:MAX_BODY_LENGTH])
 
 
+def reopen_issue(number: int) -> None:
+    gh(f"Cannot reopen issue #{number}", "issue", "reopen", str(number), "--repo", repo())
+
+
 def create_issue(title: str, body: str) -> tuple[int, str]:
     """Creates an issue labeled factory, and the label if the repository has none. Returns its number and URL."""
     labels = json.loads(gh("Cannot list the labels", "label", "list", "--repo", repo(), "--search", LABEL,

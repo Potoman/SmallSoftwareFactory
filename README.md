@@ -190,6 +190,12 @@ card goes to In review, tagged `writing`: the `issue-editor` agent rewrites the 
 issue from your comment (`factory.sh edit 12 "<comment>"`), and the issue is updated on GitHub. The card
 then comes back to Todo with the new text, and nothing starts until you click Start.
 
+On GitHub, a card of the Done column has an **Edit** button, to change a merged requirement: write what
+to change, then click **Send change**. The card goes to In review, tagged `writing`, while the
+`issue-editor` rewrites its issue from your change (`factory.sh edit 12 "<change>"`). The issue is then
+reopened, and comes in Todo as `#12`, marked `update`: Start updates the requirement, through the whole
+chain. An issue closed without its requirement merged was dropped: the factory refuses to edit it.
+
 A card waiting for your approval also lists the files its branch changes, with the lines added and
 removed, as `git diff --stat` does. A click on a file opens the whole diff of the branch at that file:
 `git diff master...<branch>`, the diff Claude Code shows you before asking whether to merge.
@@ -250,7 +256,7 @@ repository (`--help` for the details):
 | `update <requirement>` | the same for a merged requirement edited in place |
 | `start <issue>` | on GitHub: the `req-writer` writes the requirement of the issue, a new one or an update of the merged one, then `run` or `update`; or `test` to take up the unmerged branch of the issue |
 | `new "<need>"` | on GitHub: the `issue-editor` writes an issue from the need, unless it contradicts an open issue or a merged requirement, and the issue is created, labeled `factory`; nothing starts |
-| `edit <issue> "<comment>"` | on GitHub: the `issue-editor` rewrites an issue not started yet from the comment, and the issue is updated; nothing starts |
+| `edit <issue> "<comment>"` | on GitHub: the `issue-editor` rewrites from the comment an issue not started yet, or a closed one whose requirement is merged, reopened then to update it; nothing starts |
 | `check <requirement>` | consistency check and classification only |
 | `test <branch>` | test, validation, merge and regression of an existing branch |
 | `approve <branch>` / `reject <branch> "<comment>"` | answer a paused pipeline (on GitHub, the number of the issue will do for `<branch>`) |
