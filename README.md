@@ -162,7 +162,7 @@ test and links to its last report and, on GitHub, to its pull request. A pipelin
 card in the column where it stopped, marked in red. A new issue appears in Todo within a minute, as `#12`, and
 becomes `REQ-012` once started. A reopened issue comes back to Todo, marked `update`.
 
-A card of the Todo column whose issue is open has a **Start** button: once you confirm, the chain runs on
+A card of the Todo column whose issue is open has a **Start** button: a click runs the chain on
 the issue, as with `/sf:requirement start 12` (`factory.sh start 12`). The `req-writer` agent writes its
 requirement in English from the issue as it then is, a new one or an update of the merged one, and the card
 follows the pipeline up to your approval. A branch the issue has already, stopped before its pull request,

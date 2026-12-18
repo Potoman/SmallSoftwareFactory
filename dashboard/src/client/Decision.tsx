@@ -49,7 +49,6 @@ export function StartForm({
   refused?: string;
   onSent: () => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   // shown until the board has the start
   const [sent, setSent] = useState(false);
@@ -75,7 +74,6 @@ export function StartForm({
     try {
       await post("/api/start", { issue });
       setSent(true);
-      setConfirming(false);
       onSent();
     } catch (failure) {
       setError(failureText(failure));
@@ -91,25 +89,11 @@ export function StartForm({
           The factory could not start it: {refused}
         </p>
       )}
-      {confirming ? (
-        <div className="decision-confirm">
-          <p>Start the chain on issue #{issue}? Its agents run up to your approval.</p>
-          <div className="decision-buttons">
-            <button type="button" className="primary" disabled={sending} onClick={() => void start()}>
-              Start
-            </button>
-            <button type="button" disabled={sending} onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="decision-buttons">
-          <button type="button" className="primary" disabled={!decide || sending} onClick={() => setConfirming(true)}>
-            Start
-          </button>
-        </div>
-      )}
+      <div className="decision-buttons">
+        <button type="button" className="primary" disabled={!decide || sending} onClick={() => void start()}>
+          Start
+        </button>
+      </div>
       {error && (
         <p className="decision-error" role="alert">
           {error}
